@@ -35,10 +35,65 @@ import (
 	"github.com/greenpau/go-authcrunch/pkg/state"
 )
 
-// Keep actual SQLite metadata, readiness and generation activation beneath an
-// observed owner. No transactional behavior is replaced by the lifetime probe.
+// A managed memory fixture keeps the real refresh transaction semantics beneath
+// the observed host factory, generation, and ownership boundaries.
+type lifecycleRefreshStoreConfig struct {
+	Name         string `json:"name"`
+	Path         string `json:"path"`
+	MaxSessions  int    `json:"max_sessions"`
+	MaxRotations int    `json:"max_rotations"`
+	Timeout      string `json:"timeout"`
+}
+
+func (cfg lifecycleRefreshStoreConfig) PrepareRefreshStore() (RefreshStoreFactory, error) {
+	descriptor, err := tokenrefresh.NewExternalStoreConfig(cfg.Name, "lifecycle_test", cfg.MaxSessions, cfg.MaxRotations, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return lifecycleMemoryFactory{*descriptor}, nil
+}
+
+type lifecycleMemoryFactory struct {
+	descriptor tokenrefresh.ExternalStoreConfig
+}
+
+func (f lifecycleMemoryFactory) RefreshStoreConfig() (tokenrefresh.ExternalStoreConfig, error) {
+	return f.descriptor, nil
+}
+func (f lifecycleMemoryFactory) NewRefreshStore(context.Context) (tokenrefresh.ManagedStore, error) {
+	store, err := tokenrefresh.NewMemoryStore(f.descriptor.MaxSessions, f.descriptor.MaxRotations)
+	if err != nil {
+		return nil, err
+	}
+	return &lifecycleMemoryStore{store, f.descriptor}, nil
+}
+
+type lifecycleMemoryStore struct {
+	*tokenrefresh.MemoryStore
+	descriptor tokenrefresh.ExternalStoreConfig
+}
+
+func (s *lifecycleMemoryStore) Metadata() (tokenrefresh.StoreMetadata, error) {
+	return tokenrefresh.StoreMetadata{Kind: s.descriptor.Kind, ConfigDigest: s.descriptor.ConfigDigest, MaxSessions: s.descriptor.MaxSessions, MaxRotations: s.descriptor.MaxRotations}, nil
+}
+func (s *lifecycleMemoryStore) CheckReady(ctx context.Context) error { return ctx.Err() }
+func (s *lifecycleMemoryStore) ActivateGeneration(ctx context.Context, g tokenrefresh.Generation) (tokenrefresh.ActiveStore, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return lifecycleMemoryView{s.MemoryStore, g}, nil
+}
+func (s *lifecycleMemoryStore) Close() error { s.MemoryStore.Close(); return nil }
+
+type lifecycleMemoryView struct {
+	*tokenrefresh.MemoryStore
+	generation tokenrefresh.Generation
+}
+
+func (v lifecycleMemoryView) Generation() tokenrefresh.Generation { return v.generation }
+
 type lifecycleRefreshStoreModule struct {
-	SQLiteRefreshStore
+	lifecycleRefreshStoreConfig
 	Label string `json:"label"`
 	probe *lifecycleRefreshStoreProbe
 }
@@ -71,7 +126,7 @@ func (m *lifecycleRefreshStoreModule) Cleanup() error {
 	return nil
 }
 func (m *lifecycleRefreshStoreModule) PrepareRefreshStore() (RefreshStoreFactory, error) {
-	factory, err := m.SQLiteRefreshStore.PrepareRefreshStore()
+	factory, err := m.lifecycleRefreshStoreConfig.PrepareRefreshStore()
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +162,9 @@ func (s *lifecycleRefreshStore) Metadata() (tokenrefresh.StoreMetadata, error) {
 	return s.delegate.Metadata()
 }
 func (s *lifecycleRefreshStore) CheckReady(ctx context.Context) error {
+	if s.closed.Load() {
+		return tokenrefresh.ErrUnavailable
+	}
 	return s.delegate.CheckReady(ctx)
 }
 func (s *lifecycleRefreshStore) ActivateGeneration(ctx context.Context, g tokenrefresh.Generation) (tokenrefresh.ActiveStore, error) {
@@ -127,7 +185,7 @@ func init() { caddy.RegisterModule(lifecycleRefreshStoreModule{}) }
 func newLifecycleRefreshStoreApp(t *testing.T) (*App, *lifecycleRefreshStoreProbe) {
 	t.Helper()
 	dir := registrationTestDirectory(t)
-	module := lifecycleRefreshStoreModule{SQLiteRefreshStore: SQLiteRefreshStore{Name: "sessions", Path: filepath.Join(dir, "refresh.db"), MaxSessions: 2, MaxRotations: 3, Timeout: "5s"}, Label: t.Name()}
+	module := lifecycleRefreshStoreModule{lifecycleRefreshStoreConfig: lifecycleRefreshStoreConfig{Name: "sessions", Path: filepath.Join(dir, "refresh.db"), MaxSessions: 2, MaxRotations: 3, Timeout: "5s"}, Label: t.Name()}
 	probe := new(lifecycleRefreshStoreProbe)
 	lifecycleRefreshStoreProbes.Store(module.Label, probe)
 	t.Cleanup(func() { lifecycleRefreshStoreProbes.Delete(module.Label) })

@@ -14,10 +14,23 @@
 
 package plugin
 
-// SQLiteStorage exposes a declarative opening path for host alias checks.
-// Reading it must not open storage or acquire runtime resources.
-type SQLiteStorage interface {
-	SQLiteStoragePath() string
+// FileStorage exposes the immutable on-disk namespace of a plugin. Read this
+// declaration without opening storage or acquiring runtime resources.
+type FileStorage interface {
+	StorageFile() (FileStorageConfig, error)
+}
+
+// FileStorageConfig supplies the opening path and optional ancillary files.
+// Sidecars are suffixes appended to the main file's canonical name. A plugin
+// owns normalization of Path and returns detached metadata.
+type FileStorageConfig struct {
+	Path     string
+	Sidecars []string
+	// Compatibility identifies the storage format and immutable settings
+	// required for peers to share one canonical file. An empty value requests
+	// exclusive file use. Sidecar suffixes must also agree when sharing.
+	// Compatibility must not contain credentials or other private data.
+	Compatibility string
 }
 
 // PortalMountMetadata exposes a validated, detached portal mount restriction.

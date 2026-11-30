@@ -161,9 +161,8 @@ authorize /api/* with api_policy
   storage. Provider syntax uses `caddyfile_identity.go`,
   `caddyfile_identity_provider.go` and `caddyfile_identity_provider_oauth.go`,
   delegating to `go-authcrunch/pkg/idp/parser` and `pkg/idp/oauth/parser`.
-  Storage declarations use `caddyfile_oauth_login_store.go` and
-  `plugins/oauth-login-storage-sqlite/plugin.go`, delegating the body to
-  `plugins/oauth-login-storage/sqlite/parser`.
+  Storage declarations use `caddyfile_oauth_login_store.go`. The registered
+  driver owns backend grammar.
 - Use [configuration-oauth-applications](../configuration-oauth-applications/SKILL.md)
   to register named OAuth clients, configure private registration storage and
   portal `oidc provider` blocks, or provision credentials through the CLI.

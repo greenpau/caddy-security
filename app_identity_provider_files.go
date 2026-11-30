@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/greenpau/go-authcrunch"
 
@@ -25,73 +26,72 @@ import (
 )
 
 type identityProviderStorageFile struct {
-	path         string
-	openingPath  string
-	keyRead      bool
-	refresh      bool
-	maxSessions  int
-	maxRotations int
-	oauth        bool
-	capacity     int
-	ticket       bool
-	sqlite       bool
-	documents    bool
-	binding      documentsStorageBinding
+	path          string
+	openingPath   string
+	keyRead       bool
+	refresh       bool
+	oauth         bool
+	ticket        bool
+	managed       bool
+	sidecars      []string
+	compatibility string
+	documents     bool
+	binding       documentsStorageBinding
 }
 
 // validateIdentityProviderFiles checks known storage namespaces before live
 // backend construction. Secret modules have already read and closed their
 // provisioning snapshots. Custom modules own their storage separation contract.
-// These checks neither open files nor reserve SQLite as a local snapshot owner.
+// These checks neither open files nor reserve local snapshot ownership.
 func (app *App) validateIdentityProviderFiles(config *authcrunch.Config) error {
-	return validateTicketStorageFiles(app.configuredStorageFiles(config))
+	files, err := app.configuredStorageFiles(config)
+	if err != nil {
+		return err
+	}
+	return validateTicketStorageFiles(files)
 }
 
 // configuredStorageFiles copies scalar paths without opening any backend. Keep
 // every declared category even when no ticket is configured: a Documents portal
 // in a later candidate must also protect the currently serving storage graph.
-func (app *App) configuredStorageFiles(config *authcrunch.Config) []identityProviderStorageFile {
+func (app *App) configuredStorageFiles(config *authcrunch.Config) ([]identityProviderStorageFile, error) {
+	type candidate struct {
+		source any
+		file   identityProviderStorageFile
+	}
+	var candidates []candidate
 	var files []identityProviderStorageFile
 	for _, binding := range app.refreshStores {
-		if factory, ok := binding.factory.(plugin.SQLiteRefreshStorageMetadata); ok {
-			config := factory.SQLiteConfig()
-			files = append(files, identityProviderStorageFile{path: config.Path, sqlite: true, refresh: true, maxSessions: config.MaxSessions, maxRotations: config.MaxRotations})
-		}
+		candidates = append(candidates, candidate{binding.factory, identityProviderStorageFile{refresh: true}})
 	}
 	for _, binding := range app.oauthLoginStores {
-		if factory, ok := binding.factory.(plugin.SQLiteOAuthLoginStorageMetadata); ok {
-			config := factory.SQLiteConfig()
-			files = append(files, identityProviderStorageFile{path: config.Path, sqlite: true, oauth: true, capacity: config.Capacity})
-		}
+		candidates = append(candidates, candidate{binding.factory, identityProviderStorageFile{oauth: true}})
 	}
 	for _, binding := range app.identityProviders {
-		if module, ok := binding.module.(plugin.SQLiteStorage); ok {
-			files = append(files, identityProviderStorageFile{path: module.SQLiteStoragePath(), ticket: true, sqlite: true})
-		}
+		candidates = append(candidates, candidate{binding.module, identityProviderStorageFile{ticket: true}})
 	}
 	for _, binding := range app.identityStores {
-		if module, ok := binding.module.(plugin.SQLiteStorage); ok {
-			files = append(files, identityProviderStorageFile{path: module.SQLiteStoragePath(), sqlite: true})
-		}
+		candidates = append(candidates, candidate{source: binding.module})
 	}
 	for _, binding := range app.messagingProviders {
-		if module, ok := binding.module.(plugin.SQLiteStorage); ok {
-			files = append(files, identityProviderStorageFile{path: module.SQLiteStoragePath(), sqlite: true})
-		}
+		candidates = append(candidates, candidate{source: binding.module})
 	}
 	for _, binding := range app.registrationWorkflows {
-		if module, ok := binding.module.(plugin.SQLiteStorage); ok {
-			files = append(files, identityProviderStorageFile{path: module.SQLiteStoragePath(), sqlite: true})
-		}
+		candidates = append(candidates, candidate{source: binding.module})
 	}
 	for _, binding := range app.credentialAuthenticators {
-		if module, ok := binding.module.(plugin.SQLiteStorage); ok {
-			files = append(files, identityProviderStorageFile{path: module.SQLiteStoragePath(), sqlite: true})
-		}
+		candidates = append(candidates, candidate{source: binding.module})
 	}
 	for _, manager := range app.secretsManagers {
-		if module, ok := manager.(plugin.SQLiteStorage); ok {
-			files = append(files, identityProviderStorageFile{path: module.SQLiteStoragePath(), sqlite: true})
+		candidates = append(candidates, candidate{source: manager})
+	}
+	for _, candidate := range candidates {
+		if meta, ok := candidate.source.(plugin.FileStorage); ok {
+			file, err := storageFileMetadata(meta, candidate.file)
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, file)
 		}
 	}
 	if config != nil {
@@ -111,7 +111,34 @@ func (app *App) configuredStorageFiles(config *authcrunch.Config) []identityProv
 			}
 		}
 	}
-	return files
+	return files, nil
+}
+
+func storageFileMetadata(source plugin.FileStorage, file identityProviderStorageFile) (metadata identityProviderStorageFile, err error) {
+	defer func() {
+		if recover() != nil {
+			metadata, err = identityProviderStorageFile{}, fmt.Errorf("invalid plugin file storage metadata")
+		}
+	}()
+	config, err := source.StorageFile()
+	if err != nil || !filepath.IsAbs(config.Path) || filepath.Clean(config.Path) != config.Path || config.Path == string(filepath.Separator) ||
+		strings.ContainsRune(config.Path, 0) {
+		return identityProviderStorageFile{}, fmt.Errorf("invalid plugin file storage metadata")
+	}
+	for _, suffix := range config.Sidecars {
+		if len(suffix) < 2 || (suffix[0] != '-' && suffix[0] != '.') || filepath.Base(suffix) != suffix || strings.ContainsRune(suffix, 0) {
+			return identityProviderStorageFile{}, fmt.Errorf("invalid plugin file storage metadata")
+		}
+	}
+	file.path, file.managed, file.compatibility = config.Path, true, config.Compatibility
+	file.sidecars = slices.Clone(config.Sidecars)
+	slices.Sort(file.sidecars)
+	file.sidecars = slices.Compact(file.sidecars)
+	return file, nil
+}
+
+func sharedFileStorage(first, second identityProviderStorageFile) bool {
+	return first.compatibility != "" && first.compatibility == second.compatibility && slices.Equal(first.sidecars, second.sidecars)
 }
 
 func validateTicketStorageFiles(files []identityProviderStorageFile) error {
@@ -132,8 +159,8 @@ func validateTicketStorageFiles(files []identityProviderStorageFile) error {
 				continue
 			}
 			// Compatible ticket configurations can share one canonical file.
-			// Different hardlink names cannot safely share rollback journals.
-			if file.ticket && files[j].ticket && paths[i][0] == paths[j][0] {
+			// Different hardlink names cannot safely share ancillary files.
+			if file.ticket && files[j].ticket && paths[i][0] == paths[j][0] && sharedFileStorage(file, files[j]) {
 				continue
 			}
 			for _, path := range paths[i] {
@@ -148,26 +175,20 @@ func validateTicketStorageFiles(files []identityProviderStorageFile) error {
 	return nil
 }
 
-// storageFileNamespace matches constructor path semantics, including SQLite's
-// lexical normalization before opening. Local snapshot stores open raw paths.
+// storageFileNamespace resolves the declared main path and its ancillary files.
+// Local snapshot stores supply their raw paths and no sidecars.
 func storageFileNamespace(file identityProviderStorageFile) ([]string, error) {
-	path := file.path
-	if file.sqlite {
-		path = filepath.Clean(path)
-	}
-	base, err := identityFilePath(path)
+	base, err := identityFilePath(file.path)
 	if err != nil {
 		return nil, err
 	}
 	paths := []string{base}
-	if file.sqlite {
-		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-			sidecar, err := identityFilePath(base + suffix)
-			if err != nil {
-				return nil, err
-			}
-			paths = append(paths, sidecar)
+	for _, suffix := range file.sidecars {
+		sidecar, err := identityFilePath(base + suffix)
+		if err != nil {
+			return nil, err
 		}
+		paths = append(paths, sidecar)
 	}
 	return paths, nil
 }

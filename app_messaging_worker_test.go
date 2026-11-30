@@ -17,54 +17,56 @@ package security
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/greenpau/caddy-security/pkg/plugin"
 	"github.com/greenpau/go-authcrunch/pkg/credentials"
 	"github.com/greenpau/go-authcrunch/pkg/messaging"
-	messagingsqlite "github.com/greenpau/go-authcrunch/plugins/messaging/sqlite"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
 
 type messagingWorkerTestQueue struct {
-	claim func(context.Context) (*messagingsqlite.Message, error)
+	claim func(context.Context) (*plugin.MessagingDelivery, error)
 	ack   func(context.Context, int64, string) error
 }
 
-func (q messagingWorkerTestQueue) Claim(ctx context.Context) (*messagingsqlite.Message, error) {
-	return q.claim(ctx)
-}
-func (q messagingWorkerTestQueue) Acknowledge(ctx context.Context, id int64, lease string) error {
-	return q.ack(ctx, id, lease)
+func (q messagingWorkerTestQueue) ClaimDelivery(ctx context.Context) (*plugin.MessagingDelivery, error) {
+	message, err := q.claim(ctx)
+	if err != nil || message == nil {
+		return message, err
+	}
+	copy := *message
+	copy.Acknowledge = func(ctx context.Context) error { return q.ack(ctx, 17, "private-lease") }
+	return &copy, nil
 }
 
-func messagingWorkerTestMessage() *messagingsqlite.Message {
-	return &messagingsqlite.Message{ID: 17, Lease: "private-lease", LeaseExpiresAt: time.Now().Add(time.Minute).Unix(), Subject: "private-subject", Body: "private-body", Recipients: []string{"private@example.test"}}
+func messagingWorkerTestMessage() *plugin.MessagingDelivery {
+	return &plugin.MessagingDelivery{LeaseExpires: time.Now().Add(time.Minute), Subject: "private-subject", Body: "private-body", Recipients: []string{"private@example.test"}}
 }
 
-func TestSQLiteMessagingWorkerDeliveryBudget(t *testing.T) {
+func TestMessagingWorkerDeliveryBudget(t *testing.T) {
 	for _, budget := range []string{"full", "short", "expired", "missing"} {
 		t.Run(budget, func(t *testing.T) {
 			message := messagingWorkerTestMessage()
 			if budget == "short" {
-				message.LeaseExpiresAt = time.Now().Add(9 * time.Second).Unix()
+				message.LeaseExpires = time.Now().Add(9 * time.Second)
 			}
 			if budget == "expired" {
-				message.LeaseExpiresAt = time.Now().Add(2 * time.Second).Unix()
+				message.LeaseExpires = time.Now().Add(2 * time.Second)
 			}
 			if budget == "missing" {
-				message.LeaseExpiresAt = 0
+				message.LeaseExpires = time.Time{}
 			}
 			sent, acked := 0, 0
 			cred := &credentials.GenericCredential{Name: "smtp", Username: "private-user", Password: "private-password"}
-			worker := &sqliteMessagingWorker{credentials: cred}
+			worker := &messagingWorker{credentials: cred}
 			worker.queue = messagingWorkerTestQueue{
-				claim: func(ctx context.Context) (*messagingsqlite.Message, error) {
+				claim: func(ctx context.Context) (*plugin.MessagingDelivery, error) {
 					deadline, ok := ctx.Deadline()
 					if !ok || time.Until(deadline) > messagingQueueTimeout {
 						t.Error("unbounded claim")
@@ -74,7 +76,7 @@ func TestSQLiteMessagingWorkerDeliveryBudget(t *testing.T) {
 				ack: func(ctx context.Context, id int64, lease string) error {
 					acked++
 					deadline, ok := ctx.Deadline()
-					if ctx.Err() != nil || !ok || time.Until(deadline) > messagingQueueTimeout || id != message.ID || lease != message.Lease {
+					if ctx.Err() != nil || !ok || time.Until(deadline) > messagingQueueTimeout || id != 17 || lease != "private-lease" {
 						t.Error("invalid acknowledgement boundary")
 					}
 					return nil
@@ -83,7 +85,7 @@ func TestSQLiteMessagingWorkerDeliveryBudget(t *testing.T) {
 			worker.send = func(ctx context.Context, input *messaging.SendInput) error {
 				sent++
 				deadline, ok := ctx.Deadline()
-				if !ok || time.Until(deadline) > messagingDeliveryTimeout || deadline.After(time.Unix(message.LeaseExpiresAt, 0).Add(-messagingQueueTimeout)) {
+				if !ok || time.Until(deadline) > messagingDeliveryTimeout || deadline.After(message.LeaseExpires.Add(-messagingQueueTimeout)) {
 					t.Error("delivery exceeds budget")
 				}
 				if input.Subject != message.Subject || input.Body != message.Body || input.Recipients[0] != message.Recipients[0] || input.Credentials != cred {
@@ -101,18 +103,18 @@ func TestSQLiteMessagingWorkerDeliveryBudget(t *testing.T) {
 	}
 }
 
-func TestSQLiteMessagingWorkerFailureAndRedaction(t *testing.T) {
+func TestMessagingWorkerFailureAndRedaction(t *testing.T) {
 	for _, phase := range []string{"empty", "claim", "nil", "delivery", "ack"} {
 		t.Run(phase, func(t *testing.T) {
 			core, observed := observer.New(zap.WarnLevel)
 			sent, acked := 0, 0
 			privateError := errors.New("private-body private@example.test private-lease private-password")
-			worker := &sqliteMessagingWorker{logger: zap.New(core)}
+			worker := &messagingWorker{logger: zap.New(core)}
 			worker.queue = messagingWorkerTestQueue{
-				claim: func(context.Context) (*messagingsqlite.Message, error) {
+				claim: func(context.Context) (*plugin.MessagingDelivery, error) {
 					switch phase {
 					case "empty":
-						return nil, messagingsqlite.ErrEmpty
+						return nil, nil
 					case "claim":
 						return nil, privateError
 					case "nil":
@@ -150,13 +152,13 @@ func TestSQLiteMessagingWorkerFailureAndRedaction(t *testing.T) {
 	}
 }
 
-func TestSQLiteMessagingWorkerAcknowledgesAfterCancellation(t *testing.T) {
+func TestMessagingWorkerAcknowledgesAfterCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	acknowledged := false
-	worker := &sqliteMessagingWorker{
+	worker := &messagingWorker{
 		queue: messagingWorkerTestQueue{
-			claim: func(context.Context) (*messagingsqlite.Message, error) { return messagingWorkerTestMessage(), nil },
+			claim: func(context.Context) (*plugin.MessagingDelivery, error) { return messagingWorkerTestMessage(), nil },
 			ack:   func(ctx context.Context, _ int64, _ string) error { acknowledged = ctx.Err() == nil; return nil },
 		},
 		send: func(context.Context, *messaging.SendInput) error { cancel(); return nil },
@@ -166,16 +168,16 @@ func TestSQLiteMessagingWorkerAcknowledgesAfterCancellation(t *testing.T) {
 	}
 }
 
-func TestSQLiteMessagingWorkerStartStop(t *testing.T) {
+func TestMessagingWorkerStartStop(t *testing.T) {
 	for _, phase := range []string{"claim", "delivery", "empty", "never_started"} {
 		t.Run(phase, func(t *testing.T) {
 			entered := make(chan struct{})
 			var once sync.Once
 			var calls atomic.Int64
 			enter := func() { once.Do(func() { close(entered) }) }
-			worker := &sqliteMessagingWorker{
+			worker := &messagingWorker{
 				queue: messagingWorkerTestQueue{
-					claim: func(ctx context.Context) (*messagingsqlite.Message, error) {
+					claim: func(ctx context.Context) (*plugin.MessagingDelivery, error) {
 						calls.Add(1)
 						if phase == "claim" {
 							enter()
@@ -184,7 +186,7 @@ func TestSQLiteMessagingWorkerStartStop(t *testing.T) {
 						}
 						if phase == "empty" {
 							enter()
-							return nil, messagingsqlite.ErrEmpty
+							return nil, nil
 						}
 						return messagingWorkerTestMessage(), nil
 					},
@@ -225,14 +227,14 @@ func TestSQLiteMessagingWorkerStartStop(t *testing.T) {
 	}
 }
 
-func TestSQLiteMessagingWorkerDrainsProducersBeforeCancellation(t *testing.T) {
+func TestMessagingWorkerDrainsProducersBeforeCancellation(t *testing.T) {
 	app := provisionLifecycleApp(t, lifecycleConfig())
 	entered := make(chan struct{})
 	cancelled := make(chan struct{})
 	var once sync.Once
-	worker := &sqliteMessagingWorker{
+	worker := &messagingWorker{
 		queue: messagingWorkerTestQueue{
-			claim: func(context.Context) (*messagingsqlite.Message, error) { return messagingWorkerTestMessage(), nil },
+			claim: func(context.Context) (*plugin.MessagingDelivery, error) { return messagingWorkerTestMessage(), nil },
 			ack:   func(context.Context, int64, string) error { return nil },
 		},
 		send: func(ctx context.Context, _ *messaging.SendInput) error {
@@ -242,7 +244,7 @@ func TestSQLiteMessagingWorkerDrainsProducersBeforeCancellation(t *testing.T) {
 			return ctx.Err()
 		},
 	}
-	app.messagingWorkers = []*sqliteMessagingWorker{worker}
+	app.messagingWorkers = []*messagingWorker{worker}
 	if err := app.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -267,105 +269,5 @@ func TestSQLiteMessagingWorkerDrainsProducersBeforeCancellation(t *testing.T) {
 	case <-cancelled:
 	default:
 		t.Fatal("cleanup returned before worker stopped")
-	}
-}
-
-func TestSQLiteMessagingWorkerConcurrentQueues(t *testing.T) {
-	config := sqliteMessagingTestConfig(t)
-	backend, err := config.NewMessagingProvider(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	queue := backend.(*messagingsqlite.Outbox)
-	defer queue.Close()
-	otherBackend, err := config.NewMessagingProvider(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := otherBackend.(*messagingsqlite.Outbox)
-	defer other.Close()
-	const count = 20
-	for i := range count {
-		if err := queue.Send(&messaging.SendInput{Subject: fmt.Sprint(i), Body: "plain body", Recipients: []string{"recipient@example.test"}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	delivered := make(chan string, count*2)
-	acknowledged := make(chan error, count)
-	claimFailures := make(chan error, count*2)
-	send := func(_ context.Context, input *messaging.SendInput) error { delivered <- input.Subject; return nil }
-	observe := func(outbox *messagingsqlite.Outbox) messagingQueue {
-		return messagingWorkerTestQueue{
-			claim: func(ctx context.Context) (*messagingsqlite.Message, error) {
-				message, err := outbox.Claim(ctx)
-				if err != nil && !errors.Is(err, messagingsqlite.ErrEmpty) && ctx.Err() == nil {
-					select {
-					case claimFailures <- err:
-					default:
-					}
-				}
-				return message, err
-			},
-			ack: func(ctx context.Context, id int64, lease string) error {
-				err := outbox.Acknowledge(ctx, id, lease)
-				acknowledged <- err
-				return err
-			},
-		}
-	}
-	workers := []*sqliteMessagingWorker{{queue: observe(queue), send: send}, {queue: observe(other), send: send}}
-	for _, worker := range workers {
-		worker.start()
-		t.Cleanup(worker.stop)
-	}
-	seen := make(map[string]bool)
-	for range count {
-		select {
-		case subject := <-delivered:
-			if seen[subject] {
-				t.Fatal("concurrent workers duplicated live work")
-			}
-			seen[subject] = true
-		case <-time.After(10 * time.Second):
-			t.Fatal("concurrent workers failed to finish")
-		}
-	}
-	// Observe durable acknowledgements before cancellation. An empty claim also
-	// includes leased rows and cannot by itself prove that delivery was removed.
-	for range count {
-		select {
-		case err := <-acknowledged:
-			if err != nil {
-				t.Fatal("concurrent acknowledgement failed before worker shutdown", err)
-			}
-		case err := <-claimFailures:
-			t.Fatal("concurrent claim failed before worker shutdown", err)
-		case <-time.After(10 * time.Second):
-			t.Fatal("concurrent acknowledgements failed to finish")
-		}
-	}
-	for _, worker := range workers {
-		worker.stop()
-	}
-	select {
-	case err := <-claimFailures:
-		t.Fatal("live claim failed during contention", err)
-	default:
-	}
-	select {
-	case <-delivered:
-		t.Fatal("extra delivery")
-	default:
-	}
-	// Reopen for inspection: shutdown cancellation itself is not evidence that
-	// a prior transaction did not commit, and should not be silently retried.
-	reopened, err := config.NewMessagingProvider(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	fresh := reopened.(*messagingsqlite.Outbox)
-	defer fresh.Close()
-	if _, err := fresh.Claim(t.Context()); !errors.Is(err, messagingsqlite.ErrEmpty) {
-		t.Fatal("successful delivery was not acknowledged", err)
 	}
 }

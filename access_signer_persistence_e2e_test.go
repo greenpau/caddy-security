@@ -38,7 +38,7 @@ import (
 // The executable is the existing real Caddy command entrypoint with private
 // test roots. Every phase starts a different OS process; the parent retains only
 // observed credentials and explicitly persisted files. This qualifies current
-// root-persisted refresh, separately from the later selected SQLite backend.
+// root-persisted refresh.
 func TestCaddyAccessSignerPersistenceE2E(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "caddy")
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)

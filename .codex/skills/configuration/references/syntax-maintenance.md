@@ -59,7 +59,7 @@ change with the selected host parser.
 | HTTP `authenticate` / `authorize` | `plugin_authn.go`, `app_portal_mounts.go`, `plugin_authz.go` | Caddy route matching; optional literal `at <mount>` uses `pkg/portalpath.Validate` and `Portal.ServeHTTPAt`; omitted mounts retain inference |
 | Portal body and backend enablement | `caddyfile_authn.go`, `caddyfile_authn_misc.go` | `pkg/authn/config.go`, redirect validation, backend attachment |
 | Portal cookies | `caddyfile_authn_cookie.go` | `pkg/authn/cookie/parser`, `PortalConfig.ConfigureCookies` |
-| Named refresh storage | `caddyfile_refresh_store.go`, `plugins/session-and-refresh-storage-sqlite/plugin.go`, `app_refresh_stores.go` | Public `plugins/session-and-refresh-storage/sqlite/parser` complete-body grammar; immutable factory and core `ExternalStoreConfig`/`ManagedStore` binding; [storage contract](../../configuration-authentication/references/refresh-storage.md) |
+| Named refresh storage | `caddyfile_refresh_store.go`, `app_refresh_stores.go` | Named host header and selected driver’s complete-body parser; frozen factory and core `ExternalStoreConfig`/`ManagedStore` binding |
 | Portal token refresh | `caddyfile_authn_token_refresh.go`, `caddyfile_resolve_token_refresh.go` | `pkg/authn/token_refresh/parser` → `authn.TokenRefreshConfig`; attach before validation, then library cookie factory and selected local/provider-realm checks |
 | Portal admin API and private-key export | `caddyfile_authn_admin_api.go` | `pkg/authn/admin_api/parser`, `PortalConfig.ConfigureAdminAPI` |
 | Portal Documents API | `caddyfile_authn_documents.go`, `caddyfile_resolve_documents.go` | `pkg/authn/documents/parser.NewDocumentsAPIConfigFromDirectives` → `PortalConfig.ConfigureDocumentsAPI`; flat enable/storage/limit statements, deferred values before validation, independent API flags; see [Documents configuration](../../configuration-authentication/references/documents.md) for realm, mount and storage boundaries |
@@ -72,24 +72,22 @@ change with the selected host parser.
 | HTTP JSON external authorization | `caddyfile_authz_external.go`, `plugins/external-authorization-httpjson/plugin.go` | `pkg/authz/external/parser`, `plugins/external-authorization/httpjson/parser`; host owns TLS files/transport and attaches `external.New` before publication |
 | Direct policy OAuth | `caddyfile_authz.go`, `plugin_authorization.go` | `pkg/authz/oauth/parser` → `PolicyConfig.ConfigureOAuth`; route handler preserves authorization, bypass and handled responses |
 | Policy options, bypass, headers, auth proxy | `caddyfile_authz_misc.go`, `caddyfile_authz_bypass.go`, `caddyfile_authz_inject.go` | `pkg/authz`, `pkg/authz/bypass`, `pkg/authz/injector`, `pkg/authproxy` |
-| Consul password identities, tickets and refresh | `plugins/identity-stores-consul`, `plugins/identity-providers-consul`, `plugins/session-and-refresh-storage-consul` | Host flat parsers and `internal/consulstate`; public typed core consumers and unchanged root/local-attachment boundaries; [Consul contract](../../configuration-state/references/consul-companions.md) |
-| SQLite password identities | `caddyfile_identity_backend.go`, `plugins/identity-stores-sqlite/plugin.go` | `plugins/identity-stores/sqlite/parser`; `identity store sqlite <name>` selects literal typed config and named portal injection |
-| SQLite ticket providers | `caddyfile_identity_backend.go`, `plugins/identity-providers-sqlite/plugin.go` | `plugins/identity-providers/sqlite/parser`; `identity provider sqlite <name>` binds literal configuration and an optional copied attachment through root provider injection |
-| External account attachments | `caddyfile_identity_attachment.go`, SAML/LDAP provider/store parsers, OAuth shared parser, SQLite ticket module | `pkg/identity/attachment/parser`; complete single `attach to local identity store <name>` clause, exact target and root-owned binding; [attached identities](../../configuration-identity-stores/references/connected-accounts.md) owns selection and continuity |
+| External password identities | `caddyfile_identity_backend.go`, external companion | The registered driver owns the body of `identity store DRIVER NAME` and host wiring owns named portal injection |
+| SQLite ticket providers | `caddyfile_identity_backend.go`, external SQLite companion | The registered driver owns the `identity provider sqlite <name>` body and optional copied attachment |
+| External account attachments | `caddyfile_identity_attachment.go`, SAML/LDAP provider/store parsers, OAuth shared parser, registered ticket module | `pkg/identity/attachment/parser`; complete single `attach to local identity store <name>` clause, exact target and root-owned binding; [attached identities](../../configuration-identity-stores/references/connected-accounts.md) owns selection and continuity |
 | Local/LDAP stores and static users | `caddyfile_identity_store.go` | `pkg/ids/config.go`, `pkg/ids/local`, `pkg/ids/ldap`, `pkg/authn/icons` |
 | Upstream OAuth | `caddyfile_identity_provider_oauth.go` | `pkg/idp/parser/oauth.go` → `pkg/idp/oauth/parser` → shared `pkg/idp/config.go`; runtime `pkg/idp/oauth` |
-| OAuth pending-login storage | `caddyfile_oauth_login_store.go`, `plugins/oauth-login-storage-{sqlite,consul}/plugin.go` | SQLite delegates to `plugins/oauth-login-storage/sqlite/parser`; Consul owns its optional flat body and borrows configured Caddy storage. Host owns exact named headers; existing provider parser owns `login store NAME namespace NAMESPACE` |
+| OAuth pending-login storage | `caddyfile_oauth_login_store.go` and the selected driver | The host owns exact named headers and the OAuth provider parser owns `login store NAME namespace NAMESPACE` |
 | Named OAuth applications | `caddyfile_oauth_application.go`, collected first in `caddyfile.go` | `pkg/oidc/parser/application.go`, `client.go` → `Config.AddOAuthApplication`; explicit or stored credentials, repeatable single-value `redirect_uri`, no generation during adaptation |
 | `oauth registration store` | `caddyfile_oauth_registration_store.go`, `oauth_registration_config.go`, `command_provision.go` | Host-owned immutable revisions, `pkg/oidc/provisioning.go` only on explicit creation |
 | Portal OIDC provider | `caddyfile_authn_oidc.go`, `caddyfile_authn.go`, `oidc_config.go` | `Config.ConfigureOIDCProvider` → `pkg/oidc/parser/provider.go` → `PortalConfig.ConfigureOIDCProvider`; collect all applications first, attach before portal validation, reject overlapping issuer mounts across portals |
 | Upstream SAML | `caddyfile_identity_provider.go` | `pkg/idp/config.go`, `pkg/idp/saml` |
 | SSO apps | `caddyfile_sso_provider.go` | `pkg/sso` |
-| Consul credential authenticators and secrets | `plugins/credential-authenticators-consul/plugin.go`, `plugins/secrets-consul/plugin.go` | Host flat parsers, existing app typed bindings and immutable secret snapshots; [API-key contract](../../configuration-authorization/references/consul-api-keys.md) and [secrets contract](../../configuration-secrets/references/consul.md) |
-| SQLite credential authenticators | `caddyfile_credential_authenticator.go`, `plugins/credential-authenticators-sqlite/plugin.go` | `plugins/credential-authenticators/sqlite/parser`; root `credential authenticator sqlite <name>` declarations bind existing policy API-key syntax with exact names/realms before root construction |
+| SQLite credential authenticators | `caddyfile_credential_authenticator.go`, external SQLite companion | Caddy dispatches `credential authenticator DRIVER NAME`; the driver owns the body. Policies bind exact names and realms |
 | Credentials | `caddyfile_credentials.go` | `pkg/credentials` |
-| Messaging | `caddyfile_messaging.go`, `caddyfile_messaging_backend.go`, `plugins/messaging-sqlite/plugin.go` | `pkg/messaging/email_provider.go`, `file_provider.go`, `plugins/messaging/sqlite/parser` |
-| User registration | `caddyfile_user_registration.go`, `caddyfile_registration_workflow.go`, `plugins/registration-workflows-sqlite/plugin.go` | `pkg/registry/local_user_registry.go` owns legacy policy; `plugins/registration-workflows/sqlite/parser` owns fixed SQLite enrollment; portal selection maps to `PortalConfig.UserRegistries` |
-| Secrets manager body | `caddyfile_secrets.go`, `plugins/secrets-sqlite/plugin.go` | Registered `security.secrets.<module>` parser; bundled SQLite delegates to `plugins/secrets/sqlite/parser`, reads one record and closes before consumer construction |
+| Messaging | `caddyfile_messaging.go`, `caddyfile_messaging_backend.go` | Built-in email and file parsers; external delivery drivers own their flat block syntax |
+| User registration | `caddyfile_user_registration.go`, `caddyfile_registration_workflow.go` | Core owns the legacy local policy, and the registered driver owns its block. Portal selection maps to `PortalConfig.UserRegistries` |
+| Secrets manager body | `caddyfile_secrets.go` | The registered `security.secrets.<module>` parser owns its block |
 | Runtime placeholders | `caddyfile_resolve.go`, `app_config.go`, deferred cookie collection | Selected typed validators and raw instruction parsers; see the runtime-resolution skill |
 
 ## Inventory and Update
@@ -235,7 +233,7 @@ and their Caddy validation:
 - Portal `ui logo url` / `logo description` are valid; JSON field spellings
   `logo_url` / `logo_description` are not UI directives. Portal
   `enable user registration <name> [<name>...]` selects global registries;
-  external SQLite workflows require this explicit selection and an attached
+  external workflows require this explicit selection and an attached
   target identity store. Legacy registries retain automatic eligible-store
   attachment when no selection is present.
 - Documents uses flat portal statements, not a nested `documents api` block.

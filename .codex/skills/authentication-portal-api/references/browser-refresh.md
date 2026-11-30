@@ -144,14 +144,6 @@ API-key and explicit native-body logins remain separate contracts.
   committed response. It wraps the real authenticator; it does not inject
   authentication evidence, issue tokens or implement refresh behavior. No such
   module is registered in the production binary.
-- `TestCaddySQLiteRefreshUncertaintyE2E` adds the selected SQLite backend's real
-  attempted-COMMIT failure. Its browser driver receives an actual 503, retains
-  blocked metadata across both tabs and backend reopen, and performs natural
-  fresh form login before rotating a new SID. It differs from the existing
-  lost-response case, which retains pending state after a committed exchange.
-  Neither path retries the uncertain old family. The fixture leaves spare
-  capacity because a failed COMMIT may have retained that family; it does not
-  infer revocation from uncertainty.
 - `TestCaddyRefreshBrowserStartup` verifies delayed/partial CDP readiness, early
   process exits, missing executables, deadline cleanup and process reaping.
 - `TestCaddyRefreshBrowserNavigation` runs the Node navigation regressions for a

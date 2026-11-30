@@ -62,12 +62,12 @@ func validateRefreshStoreStoragePair(first, second identityProviderStorageFile) 
 		return fmt.Errorf("refresh storage namespace is unavailable")
 	}
 	if first.refresh && second.refresh && paths[0] == other[0] {
-		if first.maxSessions != second.maxSessions || first.maxRotations != second.maxRotations {
+		if !sharedFileStorage(first, second) {
 			return fmt.Errorf("shared refresh storage requires matching session and rotation limits")
 		}
 		return nil
 	}
-	// Distinct hardlink names cannot share SQLite journal namespaces safely.
+	// Distinct hardlink names cannot safely share ancillary files.
 	for _, path := range paths {
 		for _, existing := range other {
 			if sameIdentityFile(path, existing) {

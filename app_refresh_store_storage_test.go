@@ -32,23 +32,18 @@ import (
 
 func refreshStorageTestBinding(t *testing.T, name, path string, capacity int, rotations ...int) preparedRefreshStore {
 	t.Helper()
-	module := &SQLiteRefreshStore{Name: name, Path: path, MaxSessions: capacity}
+	if capacity == 0 {
+		capacity = 10000
+	}
+	rotationLimit := 1024
 	if len(rotations) > 0 {
-		module.MaxRotations = rotations[0]
+		rotationLimit = rotations[0]
 	}
-	factory, err := module.PrepareRefreshStore()
-	if err != nil {
-		t.Fatal("cannot prepare refresh storage fixture", err)
-	}
-	descriptor, err := factory.RefreshStoreConfig()
-	if err != nil {
-		t.Fatal("cannot describe refresh storage fixture", err)
-	}
-	return preparedRefreshStore{config: descriptor, factory: factory}
+	return preparedRefreshStore{factory: &fileStorageFixture{Path: path, Compatibility: fmt.Sprintf("refresh/%d/%d", capacity, rotationLimit)}}
 }
 
 func refreshStorageTestFile(path string) identityProviderStorageFile {
-	return identityProviderStorageFile{path: path, sqlite: true, refresh: true, maxSessions: 10000, maxRotations: 1024}
+	return identityProviderStorageFile{path: path, managed: true, sidecars: testStorageSidecars, refresh: true, compatibility: "refresh/10000/1024"}
 }
 
 func TestRefreshStoreStorageCategories(t *testing.T) {
@@ -60,22 +55,23 @@ func TestRefreshStoreStorageCategories(t *testing.T) {
 			config := &authcrunch.Config{}
 			switch category {
 			case "ticket":
-				app.identityProviders = []preparedIdentityProvider{{module: &SQLiteTicketIdentityProvider{Path: path}}}
+				app.identityProviders = []preparedIdentityProvider{{module: &fileStorageFixture{Path: path}}}
 			case "identity":
-				app.identityStores = []preparedIdentityStore{{module: &SQLiteIdentityStore{Path: path}}}
+				app.identityStores = []preparedIdentityStore{{module: &fileStorageFixture{Path: path}}}
 			case "messaging":
-				app.messagingProviders = []preparedMessagingProvider{{module: &SQLiteMessagingProvider{Path: path}}}
+				app.messagingProviders = []preparedMessagingProvider{{module: &fileStorageFixture{Path: path}}}
 			case "registration":
-				app.registrationWorkflows = []preparedRegistrationWorkflow{{module: &SQLiteRegistrationWorkflow{Path: path}}}
+				app.registrationWorkflows = []preparedRegistrationWorkflow{{module: &fileStorageFixture{Path: path}}}
 			case "credential":
-				app.credentialAuthenticators = []preparedCredentialAuthenticator{{module: &SQLiteCredentialAuthenticator{Path: path}}}
+				app.credentialAuthenticators = []preparedCredentialAuthenticator{{module: &fileStorageFixture{Path: path}}}
 			case "secret":
-				app.secretsManagers = []SecretsManager{&SQLiteSecretsManager{Path: path}}
+				app.secretsManagers = []SecretsManager{&fileStorageFixture{Path: path}}
 			case "local":
 				config.IdentityStores = []*ids.IdentityStoreConfig{{Kind: "local", Params: map[string]any{"path": path}}}
 			case "dropbox":
 				config.UserRegistration = &registry.Config{LocalProviders: []*registry.LocalUserRegistryProvider{{Dropbox: path}}}
 			case "documents":
+				app.documentsFiles = map[string]identityProviderStorageFile{path: documentsStorageTestFile(path)}
 				config.AuthenticationPortals = []*authn.PortalConfig{documentsStorageTestPortal(path)}
 			case "oauth":
 				app.oauthLoginStores = []preparedOAuthLoginStore{oauthStorageTestBinding(t, "other", path, 0)}
@@ -92,7 +88,7 @@ func TestRefreshStoreStorageCategories(t *testing.T) {
 				}
 				app.refreshStores = append(app.refreshStores, refreshStorageTestBinding(t, "peer", path, capacity, rotations))
 			case "distinct":
-				app.identityStores = []preparedIdentityStore{{module: &SQLiteIdentityStore{Path: filepath.Join(dir, "accounts.db")}}}
+				app.identityStores = []preparedIdentityStore{{module: &fileStorageFixture{Path: filepath.Join(dir, "accounts.db")}}}
 			case "memory":
 				config.IdentityStores = []*ids.IdentityStoreConfig{{Kind: "local", Params: map[string]any{"path": ":memory:"}}}
 				config.UserRegistration = &registry.Config{LocalProviders: []*registry.LocalUserRegistryProvider{{Dropbox: ":memory:"}}}
@@ -115,7 +111,7 @@ func TestRefreshStoreStorageAliases(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			first := refreshStorageTestFile(filepath.Join(dir, "logins.db"))
-			second := identityProviderStorageFile{path: filepath.Join(dir, "accounts.db"), sqlite: true}
+			second := identityProviderStorageFile{path: filepath.Join(dir, "accounts.db"), managed: true, sidecars: testStorageSidecars}
 			var retained string
 			writeSentinel := func(path string) {
 				t.Helper()
@@ -132,13 +128,13 @@ func TestRefreshStoreStorageAliases(t *testing.T) {
 				if err := os.Link(first.path, second.path); err != nil {
 					t.Fatal(err)
 				}
-				second.refresh, second.maxSessions, second.maxRotations = kind == "refresh_hardlink", first.maxSessions, first.maxRotations
+				second.refresh, second.compatibility = kind == "refresh_hardlink", first.compatibility
 			case "symlink", "shared_symlink":
 				writeSentinel(first.path)
 				if err := os.Symlink(first.path, second.path); err != nil {
 					t.Fatal(err)
 				}
-				second.refresh, second.maxSessions, second.maxRotations = kind == "shared_symlink", first.maxSessions, first.maxRotations
+				second.refresh, second.compatibility = kind == "shared_symlink", first.compatibility
 			case "ancestor_symlink":
 				alias := filepath.Join(dir, "alias")
 				if err := os.Symlink(dir, alias); err != nil {
@@ -161,10 +157,10 @@ func TestRefreshStoreStorageAliases(t *testing.T) {
 			case "shared", "capacity", "rotations":
 				second = first
 				if kind == "capacity" {
-					second.maxSessions = 1
+					second.compatibility = "refresh/1/1024"
 				}
 				if kind == "rotations" {
-					second.maxRotations = 1
+					second.compatibility = "refresh/10000/1"
 				}
 			case "dangling":
 				if err := os.Symlink(filepath.Join(dir, "absent"), second.path); err != nil {
@@ -287,7 +283,7 @@ func TestRefreshStoreStorageDeferredPathChange(t *testing.T) {
 			if kind == "managed_directory" {
 				config.State = &state.Config{Directory: target}
 			} else if kind != "distinct" {
-				app.identityStores = []preparedIdentityStore{{module: &SQLiteIdentityStore{Path: filepath.Join(target, "private.db")}}}
+				app.identityStores = []preparedIdentityStore{{module: &fileStorageFixture{Path: filepath.Join(target, "private.db")}}}
 			}
 			if err := app.prepareStorageInventory(config); err != nil {
 				t.Fatal("initial distinct graph was rejected", err)
@@ -343,7 +339,7 @@ func TestRefreshStoreStorageRetainsActivePhysicalPath(t *testing.T) {
 	if err := os.Symlink(replacement, alias); err != nil {
 		t.Fatal(err)
 	}
-	candidate := appStorageInventory{files: []identityProviderStorageFile{{path: filepath.Join(owned, "private.db"), sqlite: true}}}
+	candidate := appStorageInventory{files: []identityProviderStorageFile{{path: filepath.Join(owned, "private.db"), managed: true, sidecars: testStorageSidecars}}}
 	if validateDocumentsStorageTransition(candidate, *old.storageInventory) == nil {
 		t.Fatal("retargeting a logical path discarded the active physical owner")
 	}

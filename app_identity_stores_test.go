@@ -32,15 +32,36 @@ import (
 	"github.com/greenpau/go-authcrunch"
 	"github.com/greenpau/go-authcrunch/pkg/authn/enums/operator"
 	"github.com/greenpau/go-authcrunch/pkg/ids"
+	"github.com/greenpau/go-authcrunch/pkg/ids/local"
 	"github.com/greenpau/go-authcrunch/pkg/requests"
 	"github.com/greenpau/go-authcrunch/pkg/state"
-	identitysqlite "github.com/greenpau/go-authcrunch/plugins/identity-stores/sqlite"
+	"go.uber.org/zap"
 )
 
-// Keep the actual SQLite capability beneath the probe, including the optional
+// Keep the local identity capability beneath the probe, including the optional
 // WithRefreshIdentity transaction. Tests must not replace account verification.
+type identityFixtureConfig struct {
+	Name  string `json:"name"`
+	Realm string `json:"realm"`
+	Path  string `json:"path"`
+}
+
+func (c identityFixtureConfig) IdentityStoreConfig() (*ids.ExternalIdentityStoreConfig, error) {
+	return ids.NewExternalIdentityStoreConfig(c.Name, "fixture", c.Realm, c)
+}
+func (c identityFixtureConfig) NewIdentityStore() (*local.IdentityStore, error) {
+	store, err := local.NewIdentityStore(&local.Config{Name: c.Name, Realm: c.Realm, Path: c.Path}, zap.NewNop())
+	if err != nil {
+		return nil, err
+	}
+	if err := store.Configure(); err != nil {
+		return nil, err
+	}
+	return store, nil
+}
+
 type identityStoreTestModule struct {
-	SQLiteIdentityStore
+	identityFixtureConfig
 	Label   string `json:"label"`
 	Failure string `json:"failure,omitempty"`
 	probe   *claimsTestState
@@ -73,7 +94,7 @@ func (m *identityStoreTestModule) IdentityStoreConfig() (*ids.ExternalIdentitySt
 	if m.Failure == "descriptor_nil" {
 		return nil, nil
 	}
-	config, err := m.SQLiteIdentityStore.IdentityStoreConfig()
+	config, err := m.identityFixtureConfig.IdentityStoreConfig()
 	if err == nil && m.Failure == "descriptor_builtin" {
 		config.Kind = "local"
 	}
@@ -91,11 +112,11 @@ func (m *identityStoreTestModule) NewIdentityStore(ctx context.Context) (ids.Ide
 	if m.Failure == "typed_nil_unsafe" {
 		return (*identityStoreNilUnsafeBackend)(nil), nil
 	}
-	store, err := m.SQLiteIdentityStore.NewIdentityStore(ctx)
+	store, err := m.identityFixtureConfig.NewIdentityStore()
 	if err != nil {
 		return nil, err
 	}
-	backend := &identityStoreTestBackend{Store: store.(*identitysqlite.Store), probe: m.probe, failure: m.Failure}
+	backend := &identityStoreTestBackend{IdentityStore: store, probe: m.probe, failure: m.Failure}
 	if m.Failure == "construct" {
 		return backend, fmt.Errorf("private-sentinel")
 	}
@@ -103,44 +124,44 @@ func (m *identityStoreTestModule) NewIdentityStore(ctx context.Context) (ids.Ide
 }
 
 type identityStoreTestBackend struct {
-	*identitysqlite.Store
+	*local.IdentityStore
 	probe   *claimsTestState
 	failure string
 }
 
 func (b *identityStoreTestBackend) Configured() bool {
-	return b != nil && b.failure != "unconfigured" && b.Store.Configured()
+	return b != nil && b.failure != "unconfigured" && b.IdentityStore.Configured()
 }
 
 func (b *identityStoreTestBackend) GetName() string {
 	if b.failure == "name" {
 		return "other"
 	}
-	return b.Store.GetName()
+	return b.IdentityStore.GetName()
 }
 
 func (b *identityStoreTestBackend) GetRealm() string {
 	if b.failure == "realm" {
 		return "other"
 	}
-	return b.Store.GetRealm()
+	return b.IdentityStore.GetRealm()
 }
 
 func (b *identityStoreTestBackend) GetKind() string {
 	if b.failure == "kind" {
 		return "local"
 	}
-	return b.Store.GetKind()
+	return "fixture"
 }
 
 func (b *identityStoreTestBackend) Request(op operator.Type, request *requests.Request) error {
-	if err := b.Store.Request(op, request); err != nil {
+	if err := b.IdentityStore.Request(op, request); err != nil {
 		return err
 	}
 	if op == operator.Authenticate {
 		b.probe.lookups.Add(1)
 		if b.failure == "revoke" {
-			return b.Store.DisableUser(request.User.Username, request.User.Email)
+			return b.IdentityStore.DisableUser(request.User.Username, request.User.Email)
 		}
 	}
 	return nil
@@ -156,21 +177,20 @@ func (b *identityStoreTestBackend) Close() error {
 	if b.probe.onClose != nil {
 		b.probe.onClose()
 	}
-	err := b.Store.Close()
 	if b.failure == "close_panic" {
 		panic("private-sentinel")
 	}
 	if b.failure == "close" {
 		return fmt.Errorf("private-sentinel")
 	}
-	return err
+	return nil
 }
 
 // Deliberately violate the factory contract. Neither promoted readiness methods
 // nor Close can be called on this typed nil, as in an ordinary embedded wrapper.
-type identityStoreNilUnsafeBackend struct{ *identitysqlite.Store }
+type identityStoreNilUnsafeBackend struct{ *local.IdentityStore }
 
-func (b *identityStoreNilUnsafeBackend) Close() error { return b.Store.Close() }
+func (b *identityStoreNilUnsafeBackend) Close() error { _ = b.IdentityStore; return nil }
 
 type identityStoreWrongModule struct{}
 
@@ -193,16 +213,13 @@ func identityStoreTestConfig() *authcrunch.Config {
 
 func identityStoreTestBinding(t *testing.T, failure string) (json.RawMessage, *claimsTestState) {
 	t.Helper()
-	config := sqliteIdentityTestConfig(t)
-	sqliteIdentityTestProvision(t, config)
+	config := identityFixtureConfig{Name: "accounts", Realm: "staff", Path: filepath.Join(registrationTestDirectory(t), "accounts.json")}
+	seedLocalIdentity(t, config.Path, false)
 	probe := new(claimsTestState)
 	label := t.Name() + config.Path
 	claimsTestStates.Store(label, probe)
 	t.Cleanup(func() { claimsTestStates.Delete(label) })
-	var raw map[string]any
-	if err := json.Unmarshal(sqliteIdentityTestRaw(t, config), &raw); err != nil {
-		t.Fatal(err)
-	}
+	raw := map[string]any{"name": config.Name, "realm": config.Realm, "path": config.Path}
 	raw["driver"], raw["label"], raw["failure"] = "test", label, failure
 	data, err := json.Marshal(raw)
 	if err != nil {
@@ -249,7 +266,7 @@ func TestAppIdentityStoreBindings(t *testing.T) {
 			case "unknown_reference":
 				app.Config.AuthenticationPortals[0].IdentityStores = []string{"missing"}
 			case "native_descriptor":
-				app.Config.ExternalIdentityStores = []*ids.ExternalIdentityStoreConfig{{Name: "untrusted", Kind: "sqlite", Realm: "staff", ConfigDigest: strings.Repeat("0", 64)}}
+				app.Config.ExternalIdentityStores = []*ids.ExternalIdentityStoreConfig{{Name: "untrusted", Kind: "fixture", Realm: "staff", ConfigDigest: strings.Repeat("0", 64)}}
 			case "null":
 				app.IdentityStoreConfigs[0] = json.RawMessage(`null`)
 			case "unknown":
@@ -257,7 +274,7 @@ func TestAppIdentityStoreBindings(t *testing.T) {
 			case "wrong_interface":
 				app.IdentityStoreConfigs[0] = json.RawMessage(`{"driver":"test_wrong"}`)
 			case "unknown_field":
-				app.IdentityStoreConfigs[0] = json.RawMessage(`{"driver":"sqlite","private-sentinel":true}`)
+				app.IdentityStoreConfigs[0] = json.RawMessage(`{"driver":"test","private-sentinel":true}`)
 			}
 			before, _ := json.Marshal(app)
 			_, err := credentialTestApp(t, app)
@@ -537,7 +554,7 @@ func TestAppIdentityStoreRechecksBeforeSigning(t *testing.T) {
 			}
 			response := identityStoreBasicRequest(t, app, "portal")
 			if probe.lookups.Load() != 1 {
-				t.Fatal("request did not complete real SQLite password authentication")
+				t.Fatal("request did not complete fixture password authentication")
 			}
 			if !revoke {
 				if response.Code != http.StatusSeeOther || response.Header().Get("Authorization") == "" {

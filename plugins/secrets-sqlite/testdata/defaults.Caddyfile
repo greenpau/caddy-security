@@ -1,8 +1,0 @@
-{
-	security {
-		secrets sqlite {$PLUGIN_ADAPT_NAME} {
-			path "/private plugin fixtures, {env.PLUGIN_ADAPT_LITERAL}/secrets.db"
-			record "}"
-		}
-	}
-}

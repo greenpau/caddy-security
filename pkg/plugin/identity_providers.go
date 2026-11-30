@@ -32,9 +32,14 @@ type IdentityProviderBackendModule interface {
 }
 
 // IdentityProviderAttachmentMetadata identifies an explicit root-owned local
-// attachment without acquiring resources. The host admits only its recognized
-// ticket module IDs to this ownership transfer; interface satisfaction alone
-// does not opt third-party providers into root assembly.
+// attachment without acquiring resources.
 type IdentityProviderAttachmentMetadata interface {
 	AttachmentStoreName() (string, error)
+}
+
+// LocalIdentityAttachment explicitly opts a provider into the host's
+// root-owned local identity attachment lifecycle.
+type LocalIdentityAttachment interface {
+	IdentityProviderAttachmentMetadata
+	SupportsLocalIdentityAttachment() bool
 }

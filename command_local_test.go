@@ -408,7 +408,7 @@ func TestSecurityLocalTransport(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := readSecuritySecret(ctx, strings.NewReader(""), io.Discard, "Password: "); !errors.Is(err, context.Canceled) {
+	if _, err := ReadSecuritySecret(ctx, strings.NewReader(""), io.Discard, "Password: "); !errors.Is(err, context.Canceled) {
 		t.Error("prompt ignored cancellation")
 	}
 }

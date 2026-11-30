@@ -89,8 +89,8 @@ values, nested blocks, unknown fields, missing/empty arguments and integer
 overflow. Lists belong on one line. A missing block stays nil and access-only;
 an empty block is invalid. A standalone `disabled` opts out, with no required
 origin, mount or realms; its explicit settings still require valid grammar.
-An explicit `store` with disabled refresh is invalid. The SQLite selector is
-local storage, not a distributed or HA deployment setting.
+An explicit `store` with disabled refresh is invalid. The selected
+backend’s deployment boundary is documented by its provider.
 
 ## Provider Snapshot Renewal
 
@@ -337,29 +337,25 @@ GET confirmation and POST logout, use the
 
 ## Storage Backend Boundary
 
-Use `store NAME` to select a declared `security.refresh_stores` module. The
-bundled `token refresh store sqlite NAME` declaration delegates its complete
-body to the public SQLite parser. The root accepts copied descriptors and
+Use `store NAME` to select a declared `security.refresh_stores` module. The registered backend validates the
+complete body of `token refresh store DRIVER NAME`. The root accepts copied descriptors and
 borrowed managed stores; each selected portal receives one immutable view only
 after persistent configuration state establishes its namespace and generation.
 There is no second Caddy refresh manager or duplicate issuance implementation.
 
 Omission retains the existing owned memory store and optional root snapshot
-persistence. Named SQLite storage requires root persistence for identity/key
-continuity and exclusive ownership, while its families and replay history stay
-in the dedicated database. OAuth pending-login storage remains independent.
+persistence. Named backend storage requires root persistence for identity and key
+continuity and exclusive ownership. Families and replay history stay in
+the selected backend. OAuth pending-login storage remains independent.
 Read [named refresh storage](refresh-storage.md) for declaration syntax, limits,
 physical file isolation, migration, ownership and uncertain-commit recovery.
 
 ## Validation
 
-- `plugins/session-and-refresh-storage-sqlite/consumer_test.go`, its
-  `caddyfile_test.go`, root `caddyfile_refresh_store_test.go`, `refresh_store_sqlite_test.go`,
-  `app_refresh_stores_test.go`, `app_refresh_store_lifecycle_test.go` and
-  `app_refresh_store_storage_test.go`: delegated backend/selector grammar,
-  one-pass native/deferred resolution, immutable factories, partial cleanup,
-  persistent startup, drain ordering and physical namespace admission.
-  `testcase_refresh_store.*` registers adaptation and resolution expectations.
+- `app_refresh_store_lifecycle_test.go` and `app_refresh_store_storage_test.go`
+  cover immutable factories, live bindings, partial cleanup and namespace
+  admission. `testcase_refresh_store_selection.*` verifies host resolution.
+  The [SQLite companion](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md) owns SQLite adapter and restart tests.
 
 - `caddyfile_authn_token_refresh_test.go`: all fields, defaults/disabled behavior,
   malformed grammar, duplicate/import boundaries, environment and secret

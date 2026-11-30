@@ -45,10 +45,38 @@ func credentialTestApp(t *testing.T, app *App) (context.CancelFunc, error) {
 	return cancel, app.Provision(ctx)
 }
 
-// The real SQLite backend remains underneath this factory. The probe observes
-// ownership without adding a second authentication implementation.
+// The fixture tracks ownership around a deterministic credential verifier.
+type credentialFixtureConfig struct {
+	Name  string `json:"name"`
+	Realm string `json:"realm"`
+}
+
+func (c credentialFixtureConfig) CredentialIdentity() (name, realm string) { return c.Name, c.Realm }
+
+const fixtureAPIKey = "application-fixture-api-key"
+
+type credentialFixtureRuntime struct{ credentialFixtureConfig }
+
+func (c credentialFixtureRuntime) GetConfig() map[string]any        { return map[string]any{"realm": c.Realm} }
+func (c credentialFixtureRuntime) GetName() string                  { return c.Name }
+func (credentialFixtureRuntime) BasicAuth(*authproxy.Request) error { return fmt.Errorf("unsupported") }
+func (credentialFixtureRuntime) BasicAuthContext(context.Context, *authproxy.Request) error {
+	return fmt.Errorf("unsupported")
+}
+func (c credentialFixtureRuntime) APIKeyAuth(r *authproxy.Request) error {
+	if r == nil || r.Realm != c.Realm || r.Secret != fixtureAPIKey {
+		return fmt.Errorf("denied")
+	}
+	return nil
+}
+func (c credentialFixtureRuntime) APIKeyAuthContext(_ context.Context, r *authproxy.Request) error {
+	return c.APIKeyAuth(r)
+}
+func (credentialFixtureRuntime) RequireFreshAuthentication() bool { return true }
+func (credentialFixtureRuntime) Close() error                     { return nil }
+
 type credentialTestModule struct {
-	SQLiteCredentialAuthenticator
+	credentialFixtureConfig
 	Label   string `json:"label"`
 	Failure string `json:"failure,omitempty"`
 	probe   *claimsTestState
@@ -76,10 +104,7 @@ func (m *credentialTestModule) NewCredentialAuthenticator(ctx context.Context) (
 	if m.Failure == "nil" {
 		return nil, nil
 	}
-	b, err := m.SQLiteCredentialAuthenticator.NewCredentialAuthenticator(ctx)
-	if err != nil {
-		return nil, err
-	}
+	b := credentialFixtureRuntime{m.credentialFixtureConfig}
 	wrapped := &credentialTestBackend{CredentialAuthenticator: b, probe: m.probe, failure: m.Failure}
 	if m.Failure == "construct" {
 		return wrapped, fmt.Errorf("private-sentinel")
@@ -123,14 +148,11 @@ func init() {
 }
 func credentialTestBinding(t *testing.T, failure string) (json.RawMessage, *claimsTestState, string) {
 	t.Helper()
-	cfg := sqliteCredentialsConfig(t)
-	key := sqliteCredentialsIssue(t, cfg)
 	probe := new(claimsTestState)
-	label := t.Name() + cfg.Path
+	label := t.Name() + t.TempDir()
 	claimsTestStates.Store(label, probe)
 	t.Cleanup(func() { claimsTestStates.Delete(label) })
-	var doc map[string]any
-	_ = json.Unmarshal(sqliteCredentialsRaw(t, cfg), &doc)
+	doc := map[string]any{"name": "keys", "realm": "staff"}
 	doc["driver"] = "test"
 	doc["label"] = label
 	doc["failure"] = failure
@@ -138,7 +160,7 @@ func credentialTestBinding(t *testing.T, failure string) (json.RawMessage, *clai
 	if err != nil {
 		t.Fatal(err)
 	}
-	return raw, probe, key
+	return raw, probe, fixtureAPIKey
 }
 func TestAppCredentialBindings(t *testing.T) {
 	for _, kind := range []string{"duplicate", "portal_collision", "basic", "mixed_basic", "realm", "unused", "overwritten", "duplicate_statement", "remote_name", "null", "unknown", "wrong_interface", "unknown_field"} {
@@ -174,7 +196,7 @@ func TestAppCredentialBindings(t *testing.T) {
 			case "wrong_interface":
 				app.CredentialAuthenticatorConfigs[0] = json.RawMessage(`{"driver":"test_wrong"}`)
 			case "unknown_field":
-				app.CredentialAuthenticatorConfigs[0] = json.RawMessage(`{"driver":"sqlite","private-sentinel":true}`)
+				app.CredentialAuthenticatorConfigs[0] = json.RawMessage(`{"driver":"test","private-sentinel":true}`)
 			}
 			_, err := credentialTestApp(t, app)
 			if err == nil || strings.Contains(err.Error(), "private-sentinel") {

@@ -91,7 +91,7 @@
 							"documents_enabled": true
 						},
 						"documents": {
-							"database": "/private/caddy documents/literal.db",
+							"store": "vault",
 							"public_origin": "https://localhost:8443",
 							"base_path": "/tenant/auth",
 							"realms": [
@@ -183,7 +183,7 @@
 							"profile_enabled": true
 						},
 						"documents": {
-							"database": "relative-unused"
+							"store": "vault"
 						}
 					},
 					{
@@ -224,7 +224,7 @@
 							"profile_enabled": true
 						},
 						"documents": {
-							"database": "ignored",
+							"store": "vault",
 							"base_path": "unused"
 						}
 					}
@@ -243,7 +243,7 @@
 			"portal_documents_directives": {
 				"deferred": [
 					"enable documents api",
-					"documents api database {env.DOCUMENTS_FIXTURE_DATABASE}",
+					"documents api store {env.DOCUMENTS_FIXTURE_STORE}",
 					"documents api public origin {env.DOCUMENTS_FIXTURE_ORIGIN}",
 					"documents api base path {env.DOCUMENTS_FIXTURE_MOUNT}",
 					"documents api realms {env.DOCUMENTS_FIXTURE_REALM}",

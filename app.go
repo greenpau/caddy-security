@@ -25,6 +25,7 @@ import (
 	"github.com/caddyserver/caddy/v2"
 	"github.com/greenpau/go-authcrunch"
 	"github.com/greenpau/go-authcrunch/pkg/authn"
+	"github.com/greenpau/go-authcrunch/pkg/authn/documents"
 	"github.com/greenpau/go-authcrunch/pkg/authz"
 	"go.uber.org/zap"
 
@@ -118,10 +119,16 @@ type App struct {
 	RefreshStoreConfigs []json.RawMessage `json:"refresh_stores,omitempty" caddy:"namespace=security.refresh_stores inline_key=driver"`
 	refreshStores       []preparedRefreshStore
 
+	// DocumentsStoreConfigs declares external File Vault factories. AuthCrunch
+	// opens and closes each selected backend with its owning portal.
+	DocumentsStoreConfigs []json.RawMessage `json:"documents_stores,omitempty" caddy:"namespace=security.documents_stores inline_key=driver"`
+	documentsFactories    map[string]documents.Factory
+	documentsFiles        map[string]identityProviderStorageFile
+
 	// MessagingProviderConfigs declares caller-owned notification backends.
 	MessagingProviderConfigs []json.RawMessage `json:"messaging_providers,omitempty" caddy:"namespace=security.messaging inline_key=driver"`
 	messagingProviders       []preparedMessagingProvider
-	messagingWorkers         []*sqliteMessagingWorker
+	messagingWorkers         []*messagingWorker
 
 	// RegistrationWorkflowConfigs declares caller-owned enrollment backends.
 	RegistrationWorkflowConfigs []json.RawMessage `json:"registration_workflows,omitempty" caddy:"namespace=security.registration_workflows inline_key=driver"`
@@ -181,6 +188,9 @@ func (app *App) Provision(ctx caddy.Context) error {
 		return err
 	}
 	if err := validateRefreshStoreInputText(app.Config); err != nil {
+		return err
+	}
+	if err := validateDocumentsStoreInputText(app.Config); err != nil {
 		return err
 	}
 	// Validation, runtime replacement, and NewServer all mutate configuration.
@@ -265,6 +275,9 @@ func (app *App) Provision(ctx caddy.Context) error {
 	if err := app.prepareRefreshStores(ctx, &config); err != nil {
 		return err
 	}
+	if err := app.prepareDocumentsStores(ctx, &config); err != nil {
+		return err
+	}
 	if err := app.prepareMessagingProviders(ctx, &config); err != nil {
 		return err
 	}
@@ -309,13 +322,17 @@ func (app *App) Provision(ctx caddy.Context) error {
 		if current, err := caddy.ActiveContext().AppIfConfigured(appName); err == nil {
 			if old, ok := current.(*App); ok && old != app {
 				old.mu.Lock()
-				live := old.runtimeConfig != nil && old.server != nil && !old.disposing
+				live := old.runtimeConfig != nil && old.runtimeConfig.State != nil && old.server != nil && !old.disposing
 				old.mu.Unlock()
 				if live {
 					return fmt.Errorf("persistent security runtime does not support overlapping reload; stop Caddy and wait for request drain before starting the replacement")
 				}
 			}
 		}
+	}
+	if config.State != nil || len(app.documentsFactories) != 0 {
+		// Named Documents factories may initialize durable stores. Open
+		// their portal runtimes only when Caddy starts the configuration.
 		app.runtimeConfig = &config
 		return nil
 	}
@@ -413,6 +430,7 @@ func (app *App) constructServer(config *authcrunch.Config) error {
 		OAuthLoginStores:                 oauthLoginStores,
 		AccessSigners:                    accessSigners,
 		RefreshStores:                    refreshStores,
+		DocumentsFactories:               app.documentsFactories,
 	})
 	if err != nil {
 		closeErr := closePluginResources(backendClosers)

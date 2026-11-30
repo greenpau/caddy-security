@@ -259,7 +259,7 @@ func newSecurityLocalClient(ctx context.Context, cmd *cobra.Command) (*securityL
 			default:
 				return "", authclient.ErrUnsupportedChallenge
 			}
-			return readSecuritySecret(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), label)
+			return ReadSecuritySecret(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), label)
 		}
 	}
 	authenticator, err := authclient.NewClient(&cfg.Config, authclient.Options{HTTPClient: hc, Prompt: prompt, UserAgent: "caddy-security"})

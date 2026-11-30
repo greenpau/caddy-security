@@ -108,11 +108,11 @@ import (
 // configured root persistence retains its established snapshot behavior.
 //
 // store selects a named app-owned backend and requires enabled refresh plus
-// persistent root state. For SQLite, max sessions and max rotations must equal
+// persistent root state. For external storage, max sessions and max rotations must equal
 // the declared backend limits and apply across the entire file, including other
 // portals and namespaces. Root epochs activate immutable namespace generations;
 // replacement can retire that namespace's families and spent hashes atomically.
-// The SQLite database remains separate from root snapshots. A named local store
+// Managed refresh storage remains separate from root snapshots. A named local store
 // does not provide distributed or HA deployment support. Omit store to retain
 // the legacy memory implementation; an invalid selection never falls back.
 //

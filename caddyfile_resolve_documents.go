@@ -86,7 +86,7 @@ func resolvePortalDocuments(ctx context.Context, repl *caddy.Replacer, managers 
 		for _, field := range []struct {
 			name  string
 			value *string
-		}{{"Database", &storage.Database}, {"PublicOrigin", &storage.PublicOrigin}, {"BasePath", &storage.BasePath}} {
+		}{{"Store", &storage.Store}, {"PublicOrigin", &storage.PublicOrigin}, {"BasePath", &storage.BasePath}} {
 			value, err := substituteString(ctx, repl, managers, "Documents."+field.name, *field.value, log)
 			if err != nil {
 				return err

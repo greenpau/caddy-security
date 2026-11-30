@@ -201,7 +201,7 @@ Documents directives with runtime references retain their complete portal
 collection in `App.PortalDocumentsDirectives` (`portal_documents_directives`).
 Resolve each original argument once, reject empty/multiline tokens, and reparse
 through the shared Documents parser before portal validation. Preserve literal
-keywords and quoted value boundaries. Native `documents.database`,
+keywords and quoted value boundaries. Native `documents.database`, `store`,
 `public_origin`, `base_path` and individual `realms` resolve once; native numeric
 limits stay typed. Deferred values, including numeric limits, resolve before parsing;
 keep directive keywords literal.

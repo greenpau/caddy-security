@@ -156,10 +156,10 @@ formatting, and relevant existing tests instead of adding tests that mirror pros
 ## Command Selection
 
 Use direct Go tests with explicit selectors and packages. For example, a change
-to the SQLite COMMIT uncertainty fixture selects its regression and client E2E:
+to file storage preflight selects the relevant host tests:
 
 ```bash
-go test -mod=readonly -race -count=1 -run '^(TestSQLiteRefreshCommitFault|TestCaddySQLiteRefreshUncertaintyE2E)$' .
+go test -mod=readonly -race -count=1 -run '^(TestStorageFileMetadata|TestRegistrationStorageFiles)$' .
 ```
 
 Use filtered `make test` or `make qtest` for the repository report lifecycle.
@@ -171,8 +171,8 @@ Set `TEST_DIR` or `QUICK_TEST_DIR` to the affected packages. `go.mod` pins
 `go test | tee`, log-grep success detection, richgo, tparse, or go-test-report.
 
 ```bash
-make test TEST='^TestSQLiteRefreshCommitFault|^TestCaddySQLiteRefreshUncertaintyE2E' TEST_DIR='.'
-make qtest TEST='^TestSQLiteRefreshCommitFault|^TestCaddySQLiteRefreshUncertaintyE2E' QUICK_TEST_DIR='.'
+make test TEST='^(TestStorageFileMetadata|TestRegistrationStorageFiles)$' TEST_DIR='.'
+make qtest TEST='^(TestStorageFileMetadata|TestRegistrationStorageFiles)$' QUICK_TEST_DIR='.'
 make run-reports
 ```
 
@@ -271,7 +271,7 @@ can differ from fixture filenames. For example, changes to named refresh-store
 adaptation and runtime resolution use these selections:
 
 ```bash
-go test -mod=readonly -count=1 -run '^TestCaddyfileAdaptAuthenticationToJSON$/named_SQLite_refresh_store' .
+go test -mod=readonly -count=1 -run '^TestCaddyfileAdaptAuthenticationToJSON$/Consul_identity_and_refresh_companions' .
 go test -mod=readonly -count=1 -run '^TestResolveRuntimeAppConfig$/named_refresh_storage' .
 ```
 

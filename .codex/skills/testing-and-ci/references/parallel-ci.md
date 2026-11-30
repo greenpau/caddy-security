@@ -19,10 +19,10 @@ every other package. The split preserves every top-level test and its subtests:
 | Runtime | 24 numbered groups, longest recorded journeys assigned first |
 | Local identity | Separate password, MFA, mutation/public-key parents |
 | Authentication client | Legacy and native parent tests |
-| CLI | Authenticator journeys, SQLite identity commands, other commands |
+| CLI | Authenticator journeys, connected-account administration, other commands |
 | Direct OAuth | Normal journeys and a dedicated pending-expiration parent |
 | OIDC | Provider, relying party, JWKS, access signers, signer persistence |
-| Refresh | Protocol/provider, SQLite, browser |
+| Refresh | Protocol/provider, selected external stores, browser |
 | Cross-device | Normal journeys and dedicated real-time expiration |
 | Other | Existing core, browser and non-root package groups |
 
@@ -83,7 +83,7 @@ checkout still disables persisted credentials and Go setup leaves caching to
 the explicit cache steps.
 
 Preparation derives each matrix row's browser prerequisite from its selected
-test names, including `TestCaddyCompositionE2E`, `TestCaddySQLiteDocumentsE2E`,
+test names, including `TestCaddyCompositionE2E`,
 and other parents that call
 browser helpers without `Browser` in their names. Keep `BROWSER_TESTS` aligned
 with those callers. The composition browser case must receive the same pinned

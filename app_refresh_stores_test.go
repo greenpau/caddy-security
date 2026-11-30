@@ -272,7 +272,7 @@ func TestAppRefreshStorePreflightRejects(t *testing.T) {
 			case "wrong_interface":
 				app.RefreshStoreConfigs = []json.RawMessage{json.RawMessage(`{"driver":"app_wrong"}`)}
 			case "bad_raw_utf8":
-				app.RefreshStoreConfigs = []json.RawMessage{[]byte("{\"driver\":\"sqlite\",\"name\":\"\xff\"}")}
+				app.RefreshStoreConfigs = []json.RawMessage{[]byte("{\"driver\":\"absent\",\"name\":\"\xff\"}")}
 			}
 			rawBefore := slices.Clone(app.RefreshStoreConfigs[0])
 			before, _ := json.Marshal(config)

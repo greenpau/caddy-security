@@ -49,7 +49,7 @@ func isDocumentsAPIDirective(d *caddyfile.Dispenser) bool {
 // Syntax:
 //
 //	<enable|disable> documents api
-//	documents api database <absolute-private-database-path>
+//	documents api store <named-external-store>
 //	documents api public origin <canonical-https-origin>
 //	documents api base path <canonical-portal-mount>
 //	documents api realms <realm> [<realm>...]
@@ -63,8 +63,7 @@ func isDocumentsAPIDirective(d *caddyfile.Dispenser) bool {
 //	documents api upload ttl seconds <integer>
 //
 // The shared parser owns defaults, bounds and duplicates. Numeric zero selects
-// defaults; quotas count ciphertext including tags and pending uploads. The
-// database parent must exist privately at runtime; adaptation performs no I/O.
+// defaults; quotas count ciphertext including tags and pending uploads. Adaptation performs no I/O.
 // Preserve runtime-backed collections as whole snapshots, resolving each token
 // once before shared validation and keeping other portal API flags intact.
 func readCaddyfileDocumentsAPI(d *caddyfile.Dispenser) (string, error) {

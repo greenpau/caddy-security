@@ -18,13 +18,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/caddyserver/caddy/v2"
-	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"github.com/greenpau/go-authcrunch"
 	"github.com/greenpau/go-authcrunch/pkg/authn"
 	"go.uber.org/zap"
@@ -34,65 +31,6 @@ const refreshStoreTestRequired = "realms local\npublic origin https://auth.examp
 
 func refreshStoreTestAdapt(body string) (*App, error) {
 	return parseCookieApp("security {\n" + body + "\n}")
-}
-func TestSQLiteRefreshStoreParser(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "absent", "sessions, {env.LITERAL}.db")
-	backend := fmt.Sprintf("token refresh store sqlite sessions {\npath %q\nmax sessions 2\nmax rotations 3\ntimeout 1000ms\n}", path)
-	portal := "authentication portal portal {\n" + tokenRefreshTestBlock(refreshStoreTestRequired+"store sessions\nmax sessions 2\nmax rotations 3") + "\n}"
-	for _, input := range []string{backend + "\n" + portal, portal + "\n" + backend} {
-		app, err := refreshStoreTestAdapt(input)
-		if err != nil {
-			t.Fatal("named refresh storage adaptation failed", err)
-		}
-		var module SQLiteRefreshStore
-		if len(app.RefreshStoreConfigs) != 1 || json.Unmarshal(app.RefreshStoreConfigs[0], &module) != nil || module.Path != path || module.Timeout != "1s" || module.MaxSessions != 2 || module.MaxRotations != 3 {
-			t.Fatal("backend parser changed literal fields or normalization")
-		}
-		if app.Config.AuthenticationPortals[0].RefreshTokens.Store != "sessions" {
-			t.Fatal("portal selection lost")
-		}
-	}
-	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
-		t.Fatal("adaptation accessed storage")
-	}
-	defaults, err := refreshStoreTestAdapt("token refresh store sqlite defaults {\npath /private/refresh.db\n}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var module SQLiteRefreshStore
-	_ = json.Unmarshal(defaults.RefreshStoreConfigs[0], &module)
-	if module.MaxSessions != 10000 || module.MaxRotations != 1024 || module.Timeout != "1s" {
-		t.Fatal("public backend defaults lost")
-	}
-}
-func TestSQLiteRefreshStoreParserRejects(t *testing.T) {
-	base := "path /private/refresh.db\n"
-	for i, body := range []string{"", base + "path /private/other.db", base + "timeout 1s\ntimeout 1000ms", base + "max sessions 2\nmax sessions 3", base + "max rotations 2\nmax rotations 3", base + "max sessions 0", base + "max rotations -1", base + "timeout {env.TIMEOUT}", base + "mystery sentinel", base + "path nested {\n}", "path \"\"", base + "max sessions", base + "max rotations 2 extra"} {
-		t.Run(fmt.Sprint(i), func(t *testing.T) {
-			if _, err := refreshStoreTestAdapt("token refresh store sqlite sessions {\n" + body + "\n}"); err == nil {
-				t.Fatal("invalid shared backend body accepted")
-			}
-		})
-	}
-	for _, input := range []string{"token refresh store sqlite", "token refresh store sqlite sessions extra {\n" + base + "}", "token refresh store absent sessions {\n" + base + "}", "token refresh sqlite sessions {\n" + base + "}", "token refresh store sqlite sessions"} {
-		if _, err := refreshStoreTestAdapt(input); err == nil {
-			t.Fatal("invalid backend header accepted")
-		}
-	}
-	for _, selection := range []string{"store", "store \"\"", "store one two", "store one\nstore one", "store one {\n}", "disabled\nstore one"} {
-		if _, err := parseCookieApp(cookiePortalInput(tokenRefreshTestBlock(refreshStoreTestRequired + selection))); err == nil {
-			t.Fatal("invalid portal storage selection accepted")
-		}
-	}
-	m := &SQLiteRefreshStore{Name: "unchanged", Path: "/private/unchanged.db"}
-	before, _ := json.Marshal(m)
-	if err := m.UnmarshalCaddyfile(caddyfile.NewTestDispenser("sessions {\n" + base)); err == nil {
-		t.Fatal("truncated backend accepted")
-	}
-	after, _ := json.Marshal(m)
-	if !bytes.Equal(before, after) {
-		t.Fatal("rejected parse mutated module")
-	}
 }
 func TestRefreshStoreResolutionParity(t *testing.T) {
 	const exact = "sessions, {env.REFRESH_SECOND}"

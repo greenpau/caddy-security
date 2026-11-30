@@ -32,3 +32,11 @@ type RegistrationWorkflowBackendModule interface {
 	RegistrationWorkflowConfig() (*registry.ExternalUserRegistryConfig, error)
 	NewRegistrationWorkflow(context.Context, ids.IdentityStore, messaging.Provider) (registry.Provider, error)
 }
+
+// RegistrationWorkflowBindingValidator checks the selected module types and
+// static dependency settings before the host opens any of them. The messaging
+// module is nil for a built-in transport. When present, each participant's
+// FileStorage metadata also takes part in host-side path isolation checks.
+type RegistrationWorkflowBindingValidator interface {
+	ValidateRegistrationBindings(IdentityStoreBackendModule, MessagingProviderBackendModule) error
+}

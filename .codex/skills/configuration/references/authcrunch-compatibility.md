@@ -81,7 +81,7 @@ uses Caddy's configured Consul client for cross-host pending transactions.
 Completed portal state and attached account identities retain their separate
 ownership; neither backend establishes full portal HA.
 
-The bundled `security.secrets.sqlite` adapter reads one private record per Caddy
+The external `security.secrets.sqlite` adapter reads one private record per Caddy
 candidate and closes storage before constructing consumers. Trusted offline
 `security secrets put|delete` commands mutate records; consumer adoption requires
 an explicit successful reload. Exact types, invalid replacement, failed
@@ -89,7 +89,7 @@ candidates, restart and redaction are exercised through the actual Caddy command
 and TLS routes. See [SQLite secrets](../../configuration-secrets/references/sqlite.md).
 This storage concerns credentials, independently of portal session persistence.
 
-The bundled `security.credential_authenticators.sqlite` factory binds an exact
+The external `security.credential_authenticators.sqlite` factory binds an exact
 name/realm to API-key-only policies before root construction. Private offline
 `security api-key issue|revoke` commands provision keys; every protected lookup
 reads current storage and bypasses credential caches. ACLs still decide access.

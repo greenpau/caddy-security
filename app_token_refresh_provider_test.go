@@ -124,12 +124,12 @@ func TestAppTokenRefreshProviderRejectsNonOAuth(t *testing.T) {
 	// an invalid SAML metadata fixture would fail before this boundary.
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("refresh=%t", enabled), func(t *testing.T) {
-			module := sqliteTicketTestConfig(t)
+			module := &externalProviderFixture{Name: "application", Realm: "application", PublicOrigin: "https://auth.example.test", BasePath: "/auth"}
 			config := identityProviderTestConfig()
 			config.AuthenticationPortals[0].IdentityProviders = []string{module.Name}
 			config.AuthenticationPortals[0].RefreshTokens = &authn.TokenRefreshConfig{Enabled: enabled, Realms: []string{module.Realm}, PublicOrigin: module.PublicOrigin, BasePath: module.BasePath,
 				ProviderRevalidation: []authn.TokenRefreshProviderConfig{{Realm: module.Realm, Mode: "snapshot"}}}
-			app := &App{Config: config, IdentityProviderConfigs: []json.RawMessage{caddyconfig.JSONModuleObject(module, "driver", "sqlite", nil)}}
+			app := &App{Config: config, IdentityProviderConfigs: []json.RawMessage{caddyconfig.JSONModuleObject(module, "driver", "fixture", nil)}}
 			err := provisionProviderRefreshApp(t, app)
 			if !enabled {
 				if err != nil || app.server == nil {

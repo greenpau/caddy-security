@@ -22,20 +22,11 @@ import (
 	"testing"
 
 	"github.com/caddyserver/caddy/v2"
-	secretbackend "github.com/greenpau/go-authcrunch/plugins/secrets/sqlite"
 
 	"github.com/greenpau/caddy-security/pkg/plugin"
 	claims "github.com/greenpau/caddy-security/plugins/claims-enrichment-static"
-	credentials "github.com/greenpau/caddy-security/plugins/credential-authenticators-sqlite"
 	signing "github.com/greenpau/caddy-security/plugins/cryptographic-signing-rsapss"
 	external "github.com/greenpau/caddy-security/plugins/external-authorization-httpjson"
-	providers "github.com/greenpau/caddy-security/plugins/identity-providers-sqlite"
-	stores "github.com/greenpau/caddy-security/plugins/identity-stores-sqlite"
-	messaging "github.com/greenpau/caddy-security/plugins/messaging-sqlite"
-	oauth "github.com/greenpau/caddy-security/plugins/oauth-login-storage-sqlite"
-	registration "github.com/greenpau/caddy-security/plugins/registration-workflows-sqlite"
-	secrets "github.com/greenpau/caddy-security/plugins/secrets-sqlite"
-	refresh "github.com/greenpau/caddy-security/plugins/session-and-refresh-storage-sqlite"
 )
 
 func implements[T any](value any) bool { _, ok := value.(T); return ok }
@@ -50,31 +41,13 @@ func TestCompanionModules(t *testing.T) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	secretConfig := &secretbackend.Config{Name: "vault", Path: filepath.Join(dir, "secrets.db"), Record: "login"}
-	client, err := secretbackend.New(t.Context(), secretConfig)
-	if err != nil {
-		t.Fatal("cannot provision synthetic secret storage")
-	}
-	putErr := client.Put(t.Context(), map[string]any{"password": "synthetic-only"})
-	closeErr := client.Close()
-	if putErr != nil || closeErr != nil {
-		t.Fatal("cannot publish synthetic secret record")
-	}
 	for _, tc := range []struct {
 		module   caddy.Module
 		contract func(any) bool
 	}{
 		{&claims.StaticClaimsEnrichment{ClaimsJSON: `{"department":"engineering","quota":9007199254740993}`}, implements[plugin.ClaimsEnrichmentBackendModule]},
-		{&credentials.SQLiteCredentialAuthenticator{Name: "api", Realm: "keys", Path: filepath.Join(dir, "keys.db")}, implements[plugin.CredentialAuthenticatorBackendModule]},
 		{&signing.RSAPSSAccessSigner{Name: "access", KeyFile: filepath.Join(dir, "key.pem"), KeyID: "primary", Issuer: "https://auth.example.test", Audience: "api"}, implements[plugin.AccessSignerBackendModule]},
 		{&external.HTTPJSONExternalAuthorization{Endpoint: "https://policy.example.test/decide"}, implements[plugin.ExternalAuthorizationBackendModule]},
-		{&providers.SQLiteTicketIdentityProvider{Name: "tickets", Realm: "tickets", Path: filepath.Join(dir, "tickets.db"), PublicOrigin: "https://auth.example.test", IssuerURL: "https://issuer.example.test/login"}, implements[plugin.IdentityProviderBackendModule]},
-		{&stores.SQLiteIdentityStore{Name: "accounts", Realm: "local", Path: filepath.Join(dir, "accounts.db")}, implements[plugin.IdentityStoreBackendModule]},
-		{&messaging.SQLiteMessagingProvider{Name: "mail", Path: filepath.Join(dir, "outbox.db")}, implements[plugin.MessagingProviderBackendModule]},
-		{&oauth.SQLiteOAuthLoginStore{Name: "pending", Path: filepath.Join(dir, "oauth.db")}, implements[plugin.OAuthLoginStoreBackendModule]},
-		{&registration.SQLiteRegistrationWorkflow{Name: "signup", Path: filepath.Join(dir, "signup.db"), IdentityStore: "accounts", Realm: "local", EmailProvider: "mail", PublicOrigin: "https://auth.example.test"}, implements[plugin.RegistrationWorkflowBackendModule]},
-		{&secrets.SQLiteSecretsManager{Name: secretConfig.Name, Path: secretConfig.Path, Record: secretConfig.Record}, implements[plugin.SecretsManager]},
-		{&refresh.SQLiteRefreshStore{Name: "sessions", Path: filepath.Join(dir, "sessions.db")}, implements[plugin.RefreshStoreBackendModule]},
 	} {
 		t.Run(string(tc.module.CaddyModule().ID), func(t *testing.T) {
 			before, err := json.Marshal(tc.module)
@@ -95,12 +68,6 @@ func TestCompanionModules(t *testing.T) {
 			if err != nil || !bytes.Equal(before, after) {
 				t.Fatal("module loading changed declarative configuration")
 			}
-			if manager, ok := loaded.(plugin.SecretsManager); ok {
-				value, err := manager.GetSecretByKey(t.Context(), "password")
-				if err != nil || value != "synthetic-only" {
-					t.Fatal("standalone companion could not resolve its secret")
-				}
-			}
 			var invalid map[string]json.RawMessage
 			if err := json.Unmarshal(before, &invalid); err != nil {
 				t.Fatal(err)
@@ -119,9 +86,7 @@ func TestCompanionModules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range entries {
-		if entry.Name() != "secrets.db" {
-			t.Fatalf("module loading unexpectedly acquired runtime storage: %s", entry.Name())
-		}
+	if len(entries) != 0 {
+		t.Fatal("module loading unexpectedly acquired runtime storage")
 	}
 }

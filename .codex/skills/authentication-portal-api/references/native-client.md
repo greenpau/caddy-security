@@ -175,12 +175,9 @@ does not silently authenticate again after refresh failure. An explicit
 must not erase the command's marker. See the
 [command recovery contract](../../scripts-and-automation/references/caddy-authenticator.md#ownership).
 
-`TestCaddySQLiteRefreshUncertaintyE2E` exercises that command against real
-Caddy TLS and an actual SQLite driver-COMMIT failure. It checks the delivered
-503, unchanged private token file, durable marker, no second old-family exchange
-before/after backend reopen, explicit forced login and successful new-family
-rotation. This is distinct from a dropped HTTP response and does not imply that
-the failed commit revoked the old family.
+Backend commit-fault tests live with their storage implementation. Keep
+client recovery and token-file integrity test evidence separate from actual
+server commit outcomes.
 
 ## Caddy Validation
 

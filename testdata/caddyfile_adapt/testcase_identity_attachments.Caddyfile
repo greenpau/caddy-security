@@ -36,12 +36,5 @@
 			use oauth identity provider linkedin
 			allow roles authp/admin authp/user
 		}
-		identity provider sqlite application {
-			realm application
-			path /private/tickets.db
-			public_origin https://portal.example.test
-			issuer_url https://issuer.example.test/login
-			attach to local identity store accounts
-		}
 	}
 }

@@ -21,10 +21,10 @@ ROOT = Path(__file__).resolve().parents[3]
 RUNTIME_SHARDS = tuple(f'root-runtime-{number:02d}' for number in range(1, 25))
 ROOT_SHARDS = ('root-direct-oauth-expiry', 'root-cross-device-expiry',
                'root-core', 'root-browser', 'root-clients-legacy', 'root-clients-native',
-               'root-cli-authenticator', 'root-cli-identity', 'root-cli-commands',
+               'root-cli-authenticator', 'root-admin-identity', 'root-cli-commands',
                'root-direct-oauth', 'root-oidc', 'root-oidc-rp', 'root-jwks',
                'root-access-signers', 'root-access-signers-persistence',
-               'root-refresh', 'root-refresh-sqlite', 'root-refresh-browser',
+               'root-refresh', 'root-refresh-external', 'root-refresh-browser',
                'root-cross-device', *RUNTIME_SHARDS)
 SHARDS = (*ROOT_SHARDS, 'packages')
 MODULE = 'example.invalid/cishards'
@@ -44,7 +44,7 @@ class CIShardsUnitTests(unittest.TestCase):
             'root-clients-legacy': ['TestAuthenticationClient'],
             'root-clients-native': ['TestAuthenticationClientNative'],
             'root-cli-authenticator': ['TestCaddyAuthenticatorE2E'],
-            'root-cli-identity': ['TestCaddySQLiteIdentityCommandsE2E'],
+            'root-admin-identity': ['TestCaddyConnectedAccountsAdministrationE2E'],
             'root-cli-commands': ['TestSecurityCredential'],
             'root-direct-oauth': ['TestDirectOAuthRefresh'],
             'root-direct-oauth-expiry': ['TestCaddyDirectOAuthExpirationE2E'],
@@ -54,7 +54,7 @@ class CIShardsUnitTests(unittest.TestCase):
             'root-access-signers': ['TestAccessSigner'],
             'root-access-signers-persistence': ['TestCaddyAccessSignerPersistenceE2E'],
             'root-refresh': ['TestRefresh'],
-            'root-refresh-sqlite': ['TestSQLiteRefresh'],
+            'root-refresh-external': ['TestRefreshStore'],
             'root-refresh-browser': ['TestOIDCRefreshBrowser'],
             'root-cross-device': ['TestCrossDeviceBrowser'],
             'root-cross-device-expiry': ['TestCaddyCrossDeviceExpirationE2E'],
@@ -75,7 +75,7 @@ class CIShardsUnitTests(unittest.TestCase):
         for name in long:
             group = next(values for values in balanced.values() if name in values)
             self.assertEqual([test for test in group if test.endswith('E2E')], [name])
-        browser_callers = self.ci.BROWSER_TESTS | {'TestCaddyCompositionE2E', 'TestCaddySQLiteDocumentsE2E'}
+        browser_callers = self.ci.BROWSER_TESTS | {'TestCaddyCompositionE2E', 'TestCaddyConnectedAccountsE2E'}
         browser_names = sorted(set(names) | browser_callers)
         browser_groups = self.ci.root_partition(browser_names)
         flags = {row['shard']: row['browser'] for row in self.ci.matrix(browser_names)['include']}
@@ -262,16 +262,16 @@ class CIShardsTests(unittest.TestCase):
         names = [
             'TestFuture', 'TestBrowser', 'TestAuthenticationClient',
             'TestAuthenticationClientNative', 'TestCaddyAuthenticatorE2E',
-            'TestCaddySQLiteIdentityCommandsE2E', 'TestSecurityCredential',
+            'TestCaddyConnectedAccountsAdministrationE2E', 'TestSecurityCredential',
             'TestDirectOAuthRefresh', 'TestCaddyDirectOAuthExpirationE2E',
             'TestOIDC', 'TestCaddyOIDCRelyingPartyE2E', 'TestJWKS',
             'TestAccessSigner', 'TestCaddyAccessSignerPersistenceE2E',
-            'TestRefresh', 'TestSQLiteRefresh', 'TestOIDCRefreshBrowser',
+            'TestRefresh', 'TestRefreshStore', 'TestOIDCRefreshBrowser',
             'TestCrossDeviceBrowser', 'TestCaddyCrossDeviceExpirationE2E',
             *(f'TestAppFuture{number:02d}' for number in range(24)),
         ]
         inventory = self.root / 'tests.json'
-        for caller in ('TestCaddyCompositionE2E', 'TestCaddySQLiteDocumentsE2E'):
+        for caller in ('TestCaddyCompositionE2E', 'TestCaddyConnectedAccountsE2E'):
             with self.subTest(caller=caller):
                 inventory.write_text(json.dumps(sorted([*names, caller])))
                 matrix = json.loads(self.cli('matrix', '--inventory', str(inventory)).stdout)['include']
@@ -321,17 +321,17 @@ func FuzzSessionSeeds(f *testing.F) {
 }
 ''')
         additional = [
-            'TestAuthenticationClientNative', 'TestCaddySQLiteIdentityCommandsE2E',
+            'TestAuthenticationClientNative', 'TestCaddyConnectedAccountsAdministrationE2E',
             'TestSecurityCredential', 'TestCaddyDirectOAuthExpirationE2E',
             'TestCaddyCrossDeviceExpirationE2E', 'TestCaddyOIDCRelyingPartyE2E',
             'TestJWKS', 'TestAccessSigner', 'TestCaddyAccessSignerPersistenceE2E',
-            'TestSQLiteRefresh', 'TestRefreshBrowser',
+            'TestRefreshStore', 'TestRefreshBrowser',
             *(f'TestAppRuntime{number:02d}' for number in range(23)),
         ]
         with (root_source / 'value_test.go').open('a') as stream:
             for name in additional:
                 # Model a separately built CLI journey with zero parent counters.
-                body = '' if name == 'TestCaddySQLiteIdentityCommandsE2E' else 'Value()'
+                body = '' if name == 'TestCaddyConnectedAccountsAdministrationE2E' else 'Value()'
                 stream.write(f'func {name}(t *testing.T) {{ {body} }}\n')
         # Real preparation warms both fixture executables without running tests.
         for target in ('testdata/runtime_state_caddy', 'cmd/caddy-authenticator'):
@@ -410,7 +410,7 @@ func FuzzSessionSeeds(f *testing.F) {
                 self.assertEqual(pattern, '.')
             self.assertEqual(command[-len(plan[shard]):], plan[shard])
             self.assertTrue((output / 'manifest.json').is_file())
-            if shard == 'root-cli-identity':
+            if shard == 'root-admin-identity':
                 blocks = (output / 'coverage.out').read_text().splitlines()[1:]
                 self.assertTrue(blocks)
                 self.assertTrue(all(int(line.split()[-1]) == 0 for line in blocks))

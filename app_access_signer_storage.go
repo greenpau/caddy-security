@@ -26,7 +26,7 @@ import (
 )
 
 // configuredAccessKeyFiles reads metadata only. Opening and then closing even a
-// rejected PEM can release process-wide SQLite locks if it aliases a database.
+// rejected PEM can release process-wide file locks if it aliases a database.
 // Inspect every actual portal/policy KMS read, including ordinary consumers.
 // A candidate without a refresh store can still overlap a serving refresh DB.
 // Retain these reads in the active inventory through request drain as well.
@@ -148,7 +148,7 @@ func validateAccessKeyStorageTransition(candidate, active appStorageInventory) e
 }
 
 func validateAccessKeyStoragePair(first, second identityProviderStorageFile) error {
-	if !(first.keyRead && second.sqlite || second.keyRead && first.sqlite) {
+	if !(first.keyRead && second.managed || second.keyRead && first.managed) {
 		return nil
 	}
 	paths, err := storageFileNamespace(first)
@@ -162,7 +162,7 @@ func validateAccessKeyStoragePair(first, second identityProviderStorageFile) err
 	for _, path := range paths {
 		for _, existing := range other {
 			if sameIdentityFile(path, existing) {
-				return fmt.Errorf("access key readers require a distinct SQLite database and sidecar namespace")
+				return fmt.Errorf("access key readers require a distinct plugin file and sidecar namespace")
 			}
 		}
 	}

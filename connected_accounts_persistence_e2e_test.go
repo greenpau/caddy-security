@@ -19,7 +19,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,7 +50,6 @@ func TestCaddyConnectedAccountsPersistenceE2E(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) { testConnectedAccountsMemoryProcess(t, binary, named) })
 	}
-	t.Run("ticket_explicit_local_attachment", func(t *testing.T) { testConnectedAccountsTicketProcess(t, binary) })
 }
 
 func testConnectedAccountsMemoryProcess(t *testing.T, binary string, named bool) {
@@ -153,58 +151,5 @@ func connectedProviderAutomaticRecord(t *testing.T, user *identity.User, provide
 	account := user.ExternalAccounts[0]
 	if account.Provider != provider || account.Kind != kind || account.Issuer != issuer || account.Subject != subject {
 		t.Fatal("automatic identity did not retain its exact verified external tuple")
-	}
-}
-
-func testConnectedAccountsTicketProcess(t *testing.T, binary string) {
-	path := filepath.Join(registrationTestDirectory(t), "ticket-accounts.json")
-	seedLocalIdentity(t, path, false)
-	alice := localIdentityRecord(t, path, "alice")
-	f := newSQLiteTicketFixture(t, binary, "/tenant/auth", func(f *sqliteTicketFixture) {
-		f.source = strings.Replace(f.source, "security {", fmt.Sprintf("security {\nstate {\ndirectory %q\n}\nlocal identity store ticket_accounts {\nrealm local\npath %q\n}\n", f.directory, path), 1)
-		f.source = strings.Replace(f.source, "identity provider sqlite tickets {", "identity provider sqlite tickets {\nattach to local identity store ticket_accounts", 1)
-		// Reach the profile authentication-method check with an admitted portal
-		// user role, so rejection cannot be attributed merely to its role gate.
-		f.source = strings.Replace(f.source, "action add role app/verified", "action add role app/verified authp/user", 1)
-		f.expectedRoles = append(f.expectedRoles, "authp/user")
-		f.source = strings.Replace(f.source, "authenticate with ticketportal", "authenticate with ticketportal at /tenant/auth", 1)
-	})
-	login := func() string {
-		t.Helper()
-		browser := f.browser(t)
-		claims := f.complete(t, browser, f.issue(t, browser, f.begin(t, browser)))
-		id, _ := claims["id"].(string)
-		if _, err := uuid.Parse(id); err != nil || id == alice.ID {
-			t.Fatal("ticket attached by display email or omitted its local UUID")
-		}
-		connectedProviderAutomaticRecord(t, connectedProviderRecord(t, path, id), "tickets", "sqlite-ticket", f.backendConfig.IssuerURL, "alice")
-		// The named local target grants identity continuity, not local profile
-		// authority. The active external browser credential reaches the real API.
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.endpoint("/api/profile"), strings.NewReader(`{"kind":"fetch_user_api_keys"}`))
-		if err != nil {
-			t.Fatal("construct ticket profile request")
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("Origin", f.base)
-		response, err := browser.Do(req)
-		if err != nil {
-			t.Fatal("request ticket profile over TLS")
-		}
-		response.Body.Close()
-		if response.StatusCode != http.StatusNotImplemented || response.TLS == nil || len(response.TLS.VerifiedChains) == 0 {
-			t.Fatalf("ticket profile authority boundary: HTTP %d, want 501 with verified TLS", response.StatusCode)
-		}
-		return id
-	}
-	first := login()
-	if login() != first {
-		t.Fatal("repeat ticket login changed its explicitly attached identity")
-	}
-	pid := f.cmd.Process.Pid
-	f.stopTicket(t)
-	f.startTicket(t)
-	if f.cmd.Process.Pid == pid || login() != first {
-		t.Fatal("fresh ticket process did not retain the named local identity")
 	}
 }

@@ -79,8 +79,27 @@ func TestCaddyOptionalPluginsE2E(t *testing.T) {
 		t.Fatalf("list production imports: %v\n%s", err, output)
 	}
 	for _, dependency := range strings.Fields(string(output)) {
-		if strings.HasPrefix(dependency, "github.com/greenpau/caddy-security/plugins/") {
-			t.Fatalf("default build imports optional companion %s", dependency)
+		if strings.HasPrefix(dependency, "github.com/greenpau/caddy-security/plugins/") ||
+			strings.HasPrefix(dependency, "github.com/greenpau/caddy-security-sqlite") ||
+			strings.HasPrefix(dependency, "github.com/greenpau/go-authcrunch-sqlite") ||
+			strings.HasPrefix(dependency, "modernc.org/sqlite") ||
+			strings.HasPrefix(dependency, "github.com/greenpau/caddy-security-consul") ||
+			strings.HasPrefix(dependency, "github.com/greenpau/go-authcrunch-consul") ||
+			strings.HasPrefix(dependency, "github.com/hashicorp/consul/api") ||
+			strings.HasPrefix(dependency, "github.com/pteich/caddy-tlsconsul") {
+			t.Fatalf("default build imports optional companion or driver %s", dependency)
+		}
+	}
+	help := exec.CommandContext(ctx, binary, "security", "--help")
+	help.WaitDelay = 5 * time.Second
+	output, err = help.CombinedOutput()
+	if err != nil {
+		t.Fatalf("list default security commands: %v\n%s", err, output)
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Fields(line)
+		if strings.HasPrefix(line, "  ") && len(fields) > 1 && slices.Contains([]string{"identity", "api-key", "secrets"}, fields[0]) {
+			t.Fatalf("default build exposed companion command %s", fields[0])
 		}
 	}
 	core := filepath.Join(dir, "core.Caddyfile")

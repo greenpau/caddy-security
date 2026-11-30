@@ -125,19 +125,9 @@ portal routes; Documents has its own dedicated acceptance surface. Preserve
 independent signature, authority, privacy and byte-equality assertions alongside
 schema checks.
 
-SQLite identity support is qualified by `TestCaddySQLiteDocumentsE2E` against the
-published go-authcrunch dependency. It keeps the real `sqlite` method and requires
-fresh proof after backend reopen, while preserving account UUIDs and encrypted
-vaults. The account and Documents databases commit separately: a failed outer
-identity transaction must withhold HTTP success even if ciphertext committed.
-The upstream SQLite transaction retains its identity lock until the callback
-returns, including after account-budget expiry. An independently completed
-mutation followed by any outer identity failure returns 503 with
-`code: commit_uncertain`; preserve this signal and reconcile through reads after
-fresh identity verification. Ordinary `storage_unavailable` does not imply an
-uncertain COMMIT. Upstream database units and the real TLS
-`TestE2ESQLiteDocumentsExpiredCallbackLock` qualify this cancellation boundary;
-the Caddy suites qualify its host composition and browser behavior.
-Reconcile writes through reads; never retry allocation/reset blindly. See the
-[SQLite dependency boundary](../../configuration-identity-stores/references/sqlite-integration.md)
-before claiming a published Caddy binary includes this support.
+The [SQLite companion](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md) qualifies SQLite identity and vault backends
+through TLS and real-browser journeys. Account proofs and vault writes have
+separate transaction owners. If a vault write completes before an enclosing
+identity failure, the portal returns `503` with `code: commit_uncertain`.
+Reconcile through reads after fresh identity verification. Ordinary
+`storage_unavailable` does not imply an uncertain commit.

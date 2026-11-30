@@ -32,8 +32,8 @@ The default `cmd/authcrunch` contains no companions. Root tests opt in through
 `optional_companions_test.go`; companion-enabled executable fixtures declare
 explicit imports. `TestCaddyOptionalPluginsE2E` builds the default command and
 checks its dependency graph, module list, core configuration and missing-module
-errors. `TestCaddySQLiteCredentialsE2E` selects only SQLite credentials and checks
-that unrelated companions are absent before its real TLS/CLI journey. The common
+errors. It also checks the dependency graph for the SQLite driver and confirms
+that the SQLite provisioning groups are absent. The common
 `testdata/companion_caddy` and private-root `testdata/runtime_state_caddy` fixtures
 explicitly import the companion inventory for other protocol journeys.
 
@@ -47,16 +47,8 @@ executable metadata validator.
 | Companion directory | Local evidence beyond registration | Assembled Caddy E2E parents |
 | --- | --- | --- |
 | `claims-enrichment-static` | String transport, exact numbers, nested copies, binding rejection, cancellation, real lookups | `TestCaddyStaticClaimsE2E` |
-| `credential-authenticators-sqlite` | Parser, issued keys, fresh revocation, realm/context checks, private existing storage, independent handles | `TestCaddySQLiteCredentialsE2E` |
 | `cryptographic-signing-rsapss` | Pure/frozen factories, parser, malformed keys, real RSA-PSS signatures verified independently | `TestCaddyAccessSignerE2E`, `TestCaddyAccessSignerPersistenceE2E` |
 | `external-authorization-httpjson` | Pure validation, bounded TLS files, real mTLS decisions, cancellation, independent transports and failed replacement | `TestCaddyExternalAuthorizationE2E`, `TestCaddyExternalAuthorizationOAuthE2E` |
-| `identity-providers-sqlite` | Parser/descriptors, detached attachments, HTTP/attachment capabilities, browser binding, single use, durable pending tickets and peer survival | `TestCaddySQLiteTicketE2E` |
-| `identity-stores-sqlite` | Parser/descriptors, account authentication, password-only capabilities, existing storage, setup cancellation and independent handles | `TestCaddySQLiteIdentityE2E`, `TestCaddySQLiteIdentityCommandsE2E` |
-| `messaging-sqlite` | Parser/delivery references, durable acceptance and reopen, lease ownership, private storage, independent queue handles | `TestCaddySQLiteMessagingE2E` |
-| `oauth-login-storage-sqlite` | Parser, normalized/frozen factories, transactional delegation, request cancellation, namespace/callback binding, peer survival, readiness and closed rejection | `TestCaddySharedOAuthLoginStoreE2E` |
-| `registration-workflows-sqlite` | Parser/descriptors, exact SQLite dependencies and realm, durable signup/confirmation, borrowed account/outbox ownership | `TestCaddySQLiteRegistrationE2E` |
-| `secrets-sqlite` | Parser, existing private records, coherent detached snapshots, exact types, literal keys, no runtime database dependency, concurrent cleanup and reprovision rejection | `TestCaddySQLiteSecretsE2E` |
-| `session-and-refresh-storage-sqlite` | Parser, normalized/frozen factories, public managed activation, rotation/replay and peer ownership | `TestCaddySQLiteRefreshE2E`, `TestCaddySQLiteRefreshPersistenceE2E`, `TestCaddySQLiteRefreshUncertaintyE2E` |
 
 Additional `caddyfile_test.go`, `ownership_test.go`, `binding_test.go`,
 `attachment_test.go`, `context_test.go`, `tls_test.go` and `failure_test.go` files
@@ -82,9 +74,9 @@ per-call operation boundaries, without replacing mutable package globals or
 exporting test APIs. HTTP JSON tests inject failures after path validation and
 verify bounded reads, exactly-once file closure, late cancellation and disposal
 of a real idle TLS connection after constructor failure. OAuth and refresh tests
-withhold factories when encoding or descriptor construction fails. Secrets tests
-use real SQLite clients to reject canceled or failed-close snapshots, verify
-the client is closed, and preserve the durable record. Direct public tests cover
+withhold factories when encoding or descriptor construction fails. SQLite
+secrets and other SQLite-specific adapter tests belong to the
+[companion repository](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md). Direct public tests cover
 nil declarations/factories and binding validation before acquisition. Preserve
 these guards and their failure assertions when refactoring setup.
 
@@ -123,67 +115,12 @@ explicitly trusted again; retired persisted session authority must not return.
 
 ## Selected refresh storage
 
-`TestSQLiteRefreshStore*`, `TestRefreshStoreResolution*`,
-`TestRefreshStoreInputText*`, `TestRefreshStoreDisabledResolution` and registered
-refresh-store adaptation/resolution fixtures qualify pure defaults, complete
-public parser delegation, literal backend fields and exact one-pass native and
-deferred selection. An invalid/empty-after-resolution named target must not
-fall back to memory. `TestAppRefreshStore*` covers copied factories/descriptors,
-metadata agreement, nil/partial handles, sanitized failures, deferred Start,
-real SQLite activation, root rejection and drain-before-close ownership.
-
-`TestRefreshStoreStorage*` checks all known categories, same-file limit agreement,
-physical aliases, sidecars, managed directories and original opening-path
-rechecks. Its ordinary-key transition cases prepare raw/native portal/policy
-consumers with no candidate refresh declaration, then compare against active
-refresh storage in both directions. This guards actual KMS readers, not only
-strict access-profile consumers. Keep public/private key-read and other common
-inventory regression suites alongside the category tests.
-
-`TestCaddySQLiteRefreshE2E` runs `TestCaddySQLiteRefreshProcess` through actual
-Caddy TLS at root and nested mounts. It checks native/browser login and rotation,
-independent PS256/JWKS and protected-resource verification, strict transport and
-SID boundaries, concurrent replay, current/spent logout, capacity-one account
-replacement, rotation/deadline exhaustion, current roles/disable/factor policy,
-and two portals sharing file-wide capacity while retaining portal-bound proof.
-The same-handle concurrent case joins both requests before assertions and checks
-that the losing replay revokes the winning descendant.
-
-`TestCaddySQLiteRefreshPersistenceE2E` builds the real production-module Caddy
-entrypoint with a private fixture CA and restarts OS processes. It checks live,
-spent and revoked authority, capacity-one configuration/key/complete-omission
-generation transitions, and independently loaded policy trust. A fresh process
-and independently verified resource access are required; an in-process pointer
-swap or JWT decoding alone does not establish restart continuity.
-
-`TestCaddySQLiteRefreshUncertaintyE2E` runs its isolated process helper with the
-real SQLite backend and an observed wrapper. After signing, a test-only trigger
-adds a deferred foreign-key violation to the real digest insertion, so SQLite
-rejects COMMIT. Reader contention is resolved at BEGIN EXCLUSIVE and cannot
-exercise this failure. Remove the trigger and its table before reopening, since
-the backend validates its exact schema. `TestSQLiteRefreshCommitFault` checks
-live-context uncertainty, retained handle quarantine after fault removal and
-healthy reopen. No synthetic store error or fabricated HTTP failure replaces
-the real COMMIT failure. `token_refresh_sqlite_browser_e2e_test.go`
-and its Node driver use real Chrome, normal cookies and natural form recovery.
-Delivered 503 sets blocked state in both tabs, and neither exchanges the old
-family before or after backend reopen. Fresh login yields a new SID, then normal
-renewal succeeds. The actual native CLI receives a legitimate short access
-lifetime, retains byte-identical private token state plus its uncertainty marker
-after 503, refuses another ordinary refresh locally across reopen, and recovers
-only through explicit forced password login followed by new-family renewal.
-Both paths assert the old digest was exchanged exactly once and scan for staged
-credential disclosure. The uncertainty fixture has spare capacity because a
-failed COMMIT can leave the old family live; it does not claim that uncertainty
-itself retires a family. Capacity reclamation by generation changes is separate.
-
-Existing provider-snapshot, local refresh, OP composition, native-client and
-browser-response-loss suites remain regressions for shared issuance/client paths.
-Upstream managed-view/migration tests cover exact legacy schema and payload
-compatibility, old-reader denial, namespace retirement, readiness and transaction
-classification. They supplement actual Caddy evidence; neither parser tests nor
-library results establish host acceptance or distributed availability. Run the
-named suites and inspect selected test events before reporting qualification.
+`TestAppRefreshStore*`, `TestRefreshStoreStorage*` and
+`TestResolveRuntimeAppConfig` qualify app lifecycle, private paths, physical
+aliases, matching file namespaces, partial-open cleanup and literal/deferred
+selection. Execute driver-specific TLS restart, rotation and replay journeys
+through the chosen companion. The [SQLite companion](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md) owns its
+compatibility and persistence tests.
 
 ## Portal OpenAPI contracts
 
@@ -840,25 +777,17 @@ API-key and remote-authenticator regressions remain in the normal full suite.
 
 ## SQLite credential authentication
 
-`TestCaddySQLiteCredentialsE2E` builds Caddy with explicit companion imports without CGO,
-issues keys through private CLI files and sends trusted TLS requests through two
-policies sharing one backend. It checks default/custom headers, stripping, ACL
-denial, wrong realms, malformed/Basic credentials, immediate revocation of a
-previously used key, unsafe storage, rejected candidates, reload and restart.
-It checks logs, admin configuration and autosaved configuration for credential
-markers. It does not claim killed-process shutdown coverage; ownership/drain and
-partial-construction cleanup are checked by `TestAppCredential*` and existing
-app lifecycle E2E. `TestSQLiteCredential*` and `TestSecurityAPIKey*` cover parsing,
-consumer behavior and private offline provisioning. Preserve secrets command
-regressions when changing the shared private-file and JSON input helpers.
-
+Assembly with SQLite, trusted command provisioning and real TLS API-key
+revocation are covered by the [SQLite companion](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md). The
+stock authorization policy still owns runtime credential selection, caching
+and separation between API-key and other authentication methods.
 
 ## Shared upstream OAuth transactions
 
-`plugins/oauth-login-storage-sqlite/consumer_test.go`, `caddyfile_test.go` and
+The SQLite companion’s `consumer_test.go`, `caddyfile_test.go` and
 `context_test.go` qualify pure normalization, complete encoded parser delegation,
 transaction ownership, cancellation and peer survival. Root
-`oauth_login_store_sqlite_test.go`, `caddyfile_oauth_login_store_test.go` and
+`caddyfile_oauth_login_store_test.go` and
 `caddyfile_oauth_login_store_resolution_test.go` retain native loading, global
 dispatch, deferred selectors and exact secret values. Registered Caddyfile
 fixtures retain declaration-order independence.
@@ -868,61 +797,7 @@ and request drain. `app_oauth_login_store_storage_test.go` checks all known stor
 categories, canonical sharing/capacity, hardlinks, sidecars, managed directories,
 candidate/active comparisons and ancestor retargeting before deferred Start.
 
-`TestCaddySharedOAuthLoginStoreE2E` launches two actual Caddy command processes
-behind a verified TLS fixture proxy. Its command entrypoint adds only an isolated
-private CA pool, as in runtime-state tests; it imports the production modules.
-Both backend and issuer TLS remain verified. It covers nested/root portal mounts,
-peer callback completion, independently verified JWTs and protected peer routes,
-wrong-browser preservation, simultaneous single-use callbacks, graceful stop,
-restart replay, failed candidates, namespace/configuration isolation, cancellation
-of a claimed exchange, database capacity and omitted-memory controls. The direct
-OAuth control qualifies injection in one process; its separate pending map is
-not distributed. The parent test is race instrumented; built command processes
-are CGO-disabled production builds, not instrumented subprocess coverage.
-
-`plugins/oauth-login-storage-consul` covers conditional Consul transaction
-semantics, bounded capacity/expiry, cancellation, encrypted records, unavailable
-storage and uncertain committed writes. Its Caddyfile fixtures retain bare,
-empty-block and configured declarations. `TestCaddyConsulOAuthLoginStoreE2E`
-reuses the actual two-process Caddy journey with Caddy's configured Consul storage,
-plus disposable real Consul agents from `internal/consultest`. Set
-`CADDY_SECURITY_TEST_CONSUL_BINARY` or install `consul` on PATH to run that external
-service test; an unavailable binary produces an explicit skip. Keep this focused
-selection separate from a claim of Consul-cluster failover or full portal HA.
-
-Detailed storage expiry and transaction-failure matrices belong to the selected
-public SQLite/backend/root tests. Their results supplement actual Caddy evidence;
-they do not replace it or establish multi-host availability.
-
-## Consul identity, ticket and refresh companions
-
-Select `TestConsulIdentityStore`, `TestConsulTicketProvider`,
-`TestConsulRefreshStore`, their parser/adapt cases and
-`TestConsulStateTransactions` for account/ticket/refresh CAS changes. Their real
-Consul fixtures cover independent clients and ambiguous committed responses.
-Run root `TestCaddyConsulCompanionsE2E` for assembled Caddy HTTP/TLS, refresh
-restart/replay and a peer ticket callback; select the `Consul identity and refresh
-companions` root adaptation case too. Supply `CADDY_SECURITY_TEST_CONSUL_BINARY`
-or install Consul on PATH; missing binaries explicitly skip external cases.
-These checks qualify the [documented backend scope](../../configuration-state/references/consul-companions.md),
-not distributed root epochs, portal sandboxes, local attachment targets or Consul
-cluster failover. Existing SQLite provider attachment tests cover the shared
-root attachment preflight and should be selected when that dispatcher changes.
-
-## Consul credentials and secrets
-
-Select `TestConsulCredential*`, `TestConsulSecrets*` and `TestCaddyfileAdapt` in
-`plugins/credential-authenticators-consul` and `plugins/secrets-consul` for these
-backends. `TestConsulCompanionsRequireGlobalStorage` in `plugins` covers unsupported
-storage without importing the root app. Category tests use disposable real Consul
-clients, including lost responses after committed mutations, capacity races,
-revocation, expiry, immutable snapshots and exact JSON value preservation.
-
-Run `TestCaddyConsulCredentialsSecretsE2E` for the production Caddy command,
-verified TLS, API-key authority across two processes, backend outage/recovery,
-secret-backed JWT rotation, rejected reload survival, restart and redacted logs.
-Select only the `Consul credentials and secrets` root adaptation case from
-`testcase_consul_credentials_secrets`. Supply `CADDY_SECURITY_TEST_CONSUL_BINARY`
-or Consul on PATH; skipped external cases do not establish deployment acceptance.
-The existing transaction helper is unchanged; these adapters do not distribute
-additional portal/root-state authority or qualify Consul cluster failover.
+The extracted backends own consumer acceptance against real storage. Use the
+[SQLite developer guide](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md)
+and [Consul developer guide](https://github.com/greenpau/caddy-security-consul/blob/main/DEVELOPER.md) to run their TLS, restart, and transaction test suites.
+Keep host selection, failed-candidate survival and drain coverage in the stock app.

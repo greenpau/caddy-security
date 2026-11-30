@@ -73,11 +73,7 @@ func (app *App) prepareIdentityProviders(ctx caddy.Context, config *authcrunch.C
 		}
 		seen[descriptor.Name] = true
 		var attachmentStore string
-		if isCompanionModule(module, "security.identity_providers.sqlite") || isCompanionModule(module, "security.identity_providers.consul") {
-			ticket, ok := module.(plugin.IdentityProviderAttachmentMetadata)
-			if !ok {
-				return fmt.Errorf("identity provider %d attachment configuration is invalid", i)
-			}
+		if ticket, ok := module.(plugin.LocalIdentityAttachment); ok && ticket.SupportsLocalIdentityAttachment() {
 			attachmentStore, err = ticket.AttachmentStoreName()
 			if err != nil {
 				return fmt.Errorf("identity provider %d attachment configuration is invalid", i)

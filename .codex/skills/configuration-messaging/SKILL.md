@@ -131,7 +131,7 @@ Default files by validated template ID:
 ## Registration Wiring
 
 Registration flows reference messaging providers by name with the historical
-`email provider <name>` directive. The referenced provider may be email, file or a bound SQLite outbox.
+`email provider <name>` directive. The referenced provider may be email, file or a bound external outbox.
 AuthCrunch selects it by exact name at send time. An outbox receives no SMTP
 credentials; its independently selected delivery transport receives them only
 when the worker sends.
@@ -146,56 +146,17 @@ user registration signup {
 The registration block belongs to
 [configuration-registrations](../configuration-registrations/SKILL.md).
 
-## SQLite outbox
+## Leased delivery queues
 
-```caddyfile
-{
- security {
-  messaging email provider smtp-local {
-   address 127.0.0.1:1025
-   protocol smtp
-   passwordless
-   sender auth@example.test
-  }
-  messaging sqlite provider notifications {
-   path /var/lib/caddy-security/mail/outbox.db
-   timeout 1s
-   delivery smtp-local
-  }
- }
-}
-```
+Use the [SQLite companion](https://github.com/greenpau/caddy-security-sqlite/blob/main/USER_GUIDE.md) for the `messaging sqlite provider`
+declaration and its private-file, capacity, and recovery requirements.
+Adapters implement `plugin.MessagingDeliveryFactory` to bind a queue to a
+named built-in email provider. The producer and worker share a borrowed
+queue handle. A configured delivery transport provides the sender, protocol
+and credentials.
 
-The `security.messaging.sqlite` module appears in native JSON under
-`apps.security.messaging_providers`, with `driver`, `name`, `path`, optional
-`timeout` and optional `delivery`. Names must be unique across modules and
-built-ins. The public SQLite parser owns name/path/timeout validation. Fields
-are literal; they do not expand Caddy placeholders or secret lookups. Existing
-email-provider and credential instructions retain runtime resolution.
-
-`path` is an absolute local POSIX database in an existing private 0700 parent;
-its database and sidecars use 0600. Use a separate file from other plugin
-categories. Runtime construction can create the outbox; parsing and module
-validation perform no storage I/O. Storage is pure Go and requires no SQLite
-process or cgo. Bodies, recipients and confirmation codes are plaintext on disk.
-`timeout` defaults to 1s and accepts 1ms through 30s for database operations.
-
-Optional `delivery` selects an existing email provider, whose sender, protocol
-and credentials apply to every message in this queue. It cannot select another
-outbox or a file provider. Missing or ambiguous credentials fail before storage
-opens. Omission queues messages without starting a delivery worker; an external
-consumer must own delivery. Registration references the queue using
-`email provider notifications`.
-
-`Send` success means durable local acceptance. The shared file permits 1000
-outstanding messages across all named queues; full storage rejects admission
-without eviction. Transactions obtain exclusive access before mutation; ordinary
-reader/writer contention waits within the database deadline before admission. Failed or uncertain acceptance must not be blindly retried.
-The app rebuilds private runtime bindings after JSON restoration and never
-serializes handles or delivery credentials into message records.
-
-Workers start only in `App.Start`. Each claim has a one-minute exclusive lease;
-the worker uses its exact persisted expiry, reserves five seconds for
+Workers start only in `App.Start`. The backend supplies the expiration of each exclusive claim;
+the worker uses that exact expiry, reserves five seconds for
 acknowledgement, and caps an SMTP attempt at fifteen seconds. Claim and
 acknowledgement contexts are bounded to five seconds, subject to any shorter
 queue timeout. Empty or failed attempts poll at one-second intervals. Failed or
@@ -213,7 +174,7 @@ socket, including greeting, TLS handshake, DATA and QUIT stalls. A successful
 send still gets a bounded acknowledgement when cleanup starts concurrently.
 Validation-only candidates never send mail. A candidate that reaches Start may
 deliver before an unrelated app fails; Caddy startup has no transaction spanning
-external SMTP side effects. Queued work and outstanding leases survive restart.
+external SMTP side effects. Durability and lease recovery are properties of the selected queue.
 Other restrictions, including local identity/dropbox overlap, still apply.
 
 Registration renders quoted-printable HTML. The worker preserves those bytes and
@@ -225,19 +186,8 @@ above; queue delivery does not turn a header into an envelope recipient.
 
 ## Validation surfaces
 
-`plugins/messaging-sqlite/consumer_test.go` and `ownership_test.go` cover public
-parsing, private storage, independent queue handles, stale leases and durable
-reopen. Root `messaging_sqlite_test.go` retains dispatch, native loading and
-adaptation. `app_messaging_test.go` covers
-binding validation, candidate cleanup and producer drain;
-`app_messaging_worker_test.go` covers budgets, cancellation, failure redaction
-and concurrent workers. `app_messaging_e2e_test.go` exercises actual TLS Caddy
-registration, SMTP envelope/body delivery, queue errors, restart and shutdown.
-Legacy registration confirmation writes a dropbox record; it does not implicitly
-activate a login account. Dedicated registration workflows have their own owner.
-
-Adaptation cases include `testcase_messaging_sqlite` and
-`testcase_authenticate_with_registration` in `testdata/caddyfile_adapt/`.
-File output checks alone do not verify SMTP authentication, TLS or recipients.
-Use a disposable loopback server and synthetic credentials for transport tests;
-inspect `RCPT TO` separately from headers and close all test-owned connections.
+`app_messaging_test.go` and `app_messaging_worker_test.go` cover binding,
+ownership, producer drain, worker budgets, cancellation and failure redaction.
+SQLite adapter tests and TLS registration-to-SMTP acceptance live in the
+[companion repository](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md). Use a disposable loopback SMTP server and
+synthetic credentials. Inspect `RCPT TO` separately from headers.

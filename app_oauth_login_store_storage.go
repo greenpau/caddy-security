@@ -91,12 +91,12 @@ func validateOAuthLoginStoreStoragePair(first, second identityProviderStorageFil
 		return fmt.Errorf("OAuth login storage namespace is unavailable")
 	}
 	if first.oauth && second.oauth && paths[0] == other[0] {
-		if first.capacity != second.capacity {
+		if !sharedFileStorage(first, second) {
 			return fmt.Errorf("shared OAuth login storage requires matching capacity")
 		}
 		return nil
 	}
-	// Distinct hardlink names cannot share SQLite journal namespaces safely.
+	// Distinct hardlink names cannot safely share ancillary files.
 	for _, path := range paths {
 		for _, existing := range other {
 			if sameIdentityFile(path, existing) {

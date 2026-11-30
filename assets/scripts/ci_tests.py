@@ -19,19 +19,16 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNTIME_SHARDS = tuple(f'root-runtime-{number:02d}' for number in range(1, 25))
 ROOT_SHARDS = ('root-direct-oauth-expiry', 'root-cross-device-expiry',
                'root-core', 'root-browser', 'root-clients-legacy', 'root-clients-native',
-               'root-cli-authenticator', 'root-cli-identity', 'root-cli-commands',
+               'root-cli-authenticator', 'root-admin-identity', 'root-cli-commands',
                'root-direct-oauth', 'root-oidc', 'root-oidc-rp', 'root-jwks',
                'root-access-signers', 'root-access-signers-persistence',
-               'root-refresh', 'root-refresh-sqlite', 'root-refresh-browser',
+               'root-refresh', 'root-refresh-external', 'root-refresh-browser',
                'root-cross-device', *RUNTIME_SHARDS)
 SHARDS = (*ROOT_SHARDS, 'packages')
 BROWSER_SHARDS = ('root-browser', 'root-direct-oauth', 'root-refresh-browser',
-                  'root-refresh-sqlite', 'root-cross-device', *RUNTIME_SHARDS)
+                  'root-refresh-external', 'root-cross-device', *RUNTIME_SHARDS)
 BROWSER_TESTS = {'TestCaddyDirectOAuthE2E', 'TestCaddyConnectedAccountsE2E',
-                 'TestCaddyCompositionE2E',
-                 'TestCaddyDocumentsE2E', 'TestCaddySQLiteDocumentsE2E', 'TestCaddySQLiteIdentityE2E',
-                 'TestCaddySQLiteRegistrationE2E', 'TestCaddySQLiteTicketE2E',
-                 'TestCaddySQLiteRefreshUncertaintyE2E'}
+                 'TestCaddyCompositionE2E'}
 TESTED_FILES = {'coverage.html', 'coverage.out', 'index.html', 'junit.xml', 'run.json',
                 'stderr.log', 'summary.json', 'test_output.html', 'test_output.jsonl'}
 
@@ -121,8 +118,8 @@ def root_partition(names):
             shard = 'root-clients-native'
         elif 'AuthenticationClient' in name:
             shard = 'root-clients-legacy'
-        elif 'SQLiteIdentityCommands' in name:
-            shard = 'root-cli-identity'
+        elif 'ConnectedAccountsAdministration' in name:
+            shard = 'root-admin-identity'
         elif 'CaddyAuthenticator' in name:
             shard = 'root-cli-authenticator'
         elif 'Authenticator' in name or 'SecurityCredential' in name or 'CommandsE2E' in name:
@@ -130,8 +127,8 @@ def root_partition(names):
         elif 'Refresh' in name:
             if 'Browser' in name:
                 shard = 'root-refresh-browser'
-            elif 'SQLiteRefresh' in name or 'RefreshStore' in name:
-                shard = 'root-refresh-sqlite'
+            elif 'RefreshStore' in name:
+                shard = 'root-refresh-external'
             else:
                 shard = 'root-refresh'
         elif 'AccessSignerPersistence' in name:

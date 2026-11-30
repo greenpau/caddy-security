@@ -64,9 +64,6 @@ func TestCaddyfileAdaptAuthenticationToJSON(t *testing.T) {
 		shouldErr           bool
 		err                 error
 	}{
-		{name: "named SQLite refresh store and deferred portal selection", inputFileNamePrefix: "testcase_refresh_store"},
-		{name: "SQLite refresh store rejects duplicate limits", inputFileNamePrefix: "testcase_refresh_store_duplicate", shouldErr: true,
-			err: fmt.Errorf("parsing caddyfile tokens for 'security': invalid SQLite refresh storage configuration, at Caddyfile:7")},
 		{name: "named access signer and literal or deferred strict token profiles", inputFileNamePrefix: "testcase_access_signer"},
 		{name: "access signer rejects repeated backend lifetime", inputFileNamePrefix: "testcase_access_signer_duplicate", shouldErr: true,
 			err: fmt.Errorf("parsing caddyfile tokens for 'security': invalid RSA-PSS access signer configuration, at Caddyfile:10")},
@@ -82,18 +79,6 @@ func TestCaddyfileAdaptAuthenticationToJSON(t *testing.T) {
 		{name: "explicit provider attachments and portal-free direct OAuth", inputFileNamePrefix: "testcase_identity_attachments"},
 		{name: "duplicate identity attachment rejected", inputFileNamePrefix: "testcase_identity_attachment_duplicate", shouldErr: true,
 			err: fmt.Errorf("parsing caddyfile tokens for 'security': invalid identity attachment: duplicate identity attachment directive, at Caddyfile:6")},
-		{name: "shared Consul OAuth login storage", inputFileNamePrefix: "testcase_oauth_login_storage_consul"},
-		{name: "Consul identity and refresh companions", inputFileNamePrefix: "testcase_consul_companions"},
-		{name: "Consul credentials and secrets", inputFileNamePrefix: "testcase_consul_credentials_secrets"},
-		{name: "shared SQLite OAuth login storage and deferred selection", inputFileNamePrefix: "testcase_oauth_login_storage"},
-		{name: "SQLite OAuth login storage rejects duplicate capacity", inputFileNamePrefix: "testcase_oauth_login_storage_duplicate", shouldErr: true,
-			err: fmt.Errorf("parsing caddyfile tokens for 'security': invalid SQLite OAuth login storage configuration, at Caddyfile:7")},
-		{name: "SQLite ticket identity provider", inputFileNamePrefix: "testcase_identity_provider_sqlite"},
-		{name: "SQLite registration workflow", inputFileNamePrefix: "testcase_registration_sqlite"},
-		{name: "SQLite messaging provider", inputFileNamePrefix: "testcase_messaging_sqlite"},
-		{name: "SQLite identity store", inputFileNamePrefix: "testcase_identity_sqlite"},
-		{name: "SQLite secrets manager", inputFileNamePrefix: "testcase_secrets_sqlite"},
-		{name: "SQLite credential authenticator", inputFileNamePrefix: "testcase_credentials_sqlite"},
 		{name: "HTTP JSON external authorization", inputFileNamePrefix: "testcase_authorize_external"},
 		{name: "external authorization rejects repeated attributes", inputFileNamePrefix: "testcase_authorize_external_invalid", shouldErr: true,
 			err: fmt.Errorf("parsing caddyfile tokens for 'security': external authorization attribute is invalid or duplicated, at Caddyfile:13")},

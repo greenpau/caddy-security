@@ -9,6 +9,7 @@ boundary and `app_external_authorization.go` owns external authorization;
 `app_messaging.go` owns notification backends and their delivery workers;
 `app_registration_workflows.go` owns enrollment bindings and dependency ordering;
 `app_refresh_stores.go` owns immutable managed refresh factories;
+`app_documents_stores.go` prepares named Documents factories;
 `app.go` owns construction and retirement of the single AuthCrunch root.
 HTTP integrations borrow that root. Do not replace root
 assembly with a second host implementation of portals, gatekeepers or persistence.
@@ -33,19 +34,25 @@ realm and database path are distinct values; never use a path as implicit identi
 | Claims enrichment | `security.claims_enrichment.<driver>` | Native app binding below; optional `static` adapter also has policy Caddyfile syntax |
 | Secrets | `security.secrets.<driver>` | Existing `SecretsManager` integration; external static/AWS module IDs remain unchanged |
 | External authorization | `security.external_authorization.<driver>` | Native app binding and optional `httpjson` adapter with policy Caddyfile syntax |
-| Credential authenticators | `security.credential_authenticators.<driver>` | Native app declarations and optional SQLite/Consul factories with global Caddyfile syntax; bind validated runtime proxy config before root construction |
-| Identity stores | `security.identity_stores.<driver>` | Native/global declarations and optional SQLite factory; derived descriptors and runtime handles enter ordinary root assembly |
-| Identity providers | `security.identity_providers.<driver>` | Native/global declarations and optional SQLite tickets; normalized descriptors and exact caller-owned providers enter ordinary root assembly |
-| Messaging | `security.messaging.<driver>` | Native/global declarations and SQLite outboxes; optional named email delivery uses an app-owned bounded worker |
-| Registration workflows | `security.registration_workflows.<driver>` | Native/global declarations and optional SQLite enrollment; exact borrowed dependencies and explicit portal registry selection |
+| Credential authenticators | `security.credential_authenticators.<driver>` | Native app declarations and optional factories with global Caddyfile syntax; bind validated runtime proxy config before root construction |
+| Identity stores | `security.identity_stores.<driver>` | Native/global declarations and external factories; derived descriptors and runtime handles enter ordinary root assembly |
+| Identity providers | `security.identity_providers.<driver>` | Native/global declarations and optional ticket modules; normalized descriptors and exact caller-owned providers enter ordinary root assembly |
+| Messaging | `security.messaging.<driver>` | Native/global declarations and durable outboxes; optional named email delivery uses an app-owned bounded worker |
+| Registration workflows | `security.registration_workflows.<driver>` | Native/global declarations and optional enrollment modules; exact borrowed dependencies and explicit portal registry selection |
 | Access signing | `security.access_signers.<driver>` | Immutable factory and borrowed root/portal signer; optional `rsapss` |
-| Refresh storage | `security.refresh_stores.<driver>` | Native/global named declarations and optional SQLite; immutable factories and borrowed generation views consumed by selected persistent portals |
-| OAuth login storage | `security.oauth_login_stores.<driver>` | Native/global named declarations and optional SQLite storage; immutable factories supply exact borrowed runtime handles through root options |
+| Refresh storage | `security.refresh_stores.<driver>` | Native/global named declarations with pluggable storage; immutable factories and borrowed generation views consumed by selected persistent portals |
+| OAuth login storage | `security.oauth_login_stores.<driver>` | Native/global named declarations with pluggable storage; immutable factories supply exact borrowed runtime handles through root options |
+| Documents storage | `security.documents_stores.<driver>` | Native/global named declarations and immutable factories; each selected portal owns its newly opened backend |
 
 The categories retain their typed public consumers. Do not add a universal
 map-based plugin executor or a second process-global runtime registry.
 
 ## Optional companion packages
+
+The SQLite bundle, its standalone leaf modules, and its offline CLI commands
+live in the [SQLite companion repository](https://github.com/greenpau/caddy-security-sqlite/blob/main/USER_GUIDE.md).
+The [Consul companion repository](https://github.com/greenpau/caddy-security-consul/blob/main/USER_GUIDE.md) provides accounts, tickets, API keys, managed refresh, pending OAuth logins and secrets.
+Select either bundle explicitly to register its driver IDs.
 
 Implement each companion in `plugins/<category>-<backend>/plugin.go`, flattening
 the AuthCrunch category/backend boundary. These packages share this repository's
@@ -55,22 +62,8 @@ corresponding AuthCrunch backend and registers its own Caddy module exactly once
 | AuthCrunch backend under `plugins/` | Caddy companion under `plugins/` | Caddy module ID |
 | --- | --- | --- |
 | `claims-enrichment/static` | `claims-enrichment-static` | `security.claims_enrichment.static` |
-| `authproxy.ContextAuthenticator` (host Consul implementation) | `credential-authenticators-consul` | `security.credential_authenticators.consul` |
-| `credential-authenticators/sqlite` | `credential-authenticators-sqlite` | `security.credential_authenticators.sqlite` |
 | `cryptographic-signing/rsapss` | `cryptographic-signing-rsapss` | `security.access_signers.rsapss` |
 | `external-authorization/httpjson` | `external-authorization-httpjson` | `security.external_authorization.httpjson` |
-| `idp.HTTPLoginProvider` (host Consul ticket implementation) | `identity-providers-consul` | `security.identity_providers.consul` |
-| `identity-providers/sqlite` | `identity-providers-sqlite` | `security.identity_providers.sqlite` |
-| `ids.IdentityStore` (host Consul implementation) | `identity-stores-consul` | `security.identity_stores.consul` |
-| `identity-stores/sqlite` | `identity-stores-sqlite` | `security.identity_stores.sqlite` |
-| `messaging/sqlite` | `messaging-sqlite` | `security.messaging.sqlite` |
-| `oauth.LoginStore` (host Consul implementation) | `oauth-login-storage-consul` | `security.oauth_login_stores.consul` |
-| `oauth-login-storage/sqlite` | `oauth-login-storage-sqlite` | `security.oauth_login_stores.sqlite` |
-| `registration-workflows/sqlite` | `registration-workflows-sqlite` | `security.registration_workflows.sqlite` |
-| Host `SecretsManager` (Consul snapshot implementation) | `secrets-consul` | `security.secrets.consul` |
-| `secrets/sqlite` | `secrets-sqlite` | `security.secrets.sqlite` |
-| `tokenrefresh.ManagedStore` (host Consul implementation) | `session-and-refresh-storage-consul` | `security.refresh_stores.consul` |
-| `session-and-refresh-storage/sqlite` | `session-and-refresh-storage-sqlite` | `security.refresh_stores.sqlite` |
 
 `pkg/plugin` owns the public category contracts and OAuth storage metadata, with
 one Go file per category (for example `claims_enrichment.go`,
@@ -81,12 +74,7 @@ Companions depend on those contracts, AuthCrunch and shared lexical helpers in
 `internal/caddyfileutil`; they do not import the parent `security` package.
 Keep lifecycle, root assembly, route integration, worker management and
 cross-backend storage admission in the app. Delegate backend grammar to the
-existing public AuthCrunch parser packages. The host-owned Consul OAuth backend
-uses its own small parser because AuthCrunch supplies the runtime interface
-rather than a Consul backend/parser. It borrows the configured
-`pteich/caddy-tlsconsul` client and uses conditional Consul transactions; generic
-CertMagic locking does not establish OAuth single-use semantics. The global
-client remains owned by Caddy when the app retires a transaction handle.
+selected backend parser packages.
 
 The root and `cmd/authcrunch` register the security app and HTTP integrations
 without importing any companion. Every package in `plugins/` is opt-in. Build
@@ -96,8 +84,7 @@ with the root and each required companion at the same published tag or commit:
 CADDY_SECURITY_REF='REPLACE_WITH_PUBLISHED_TAG_OR_COMMIT'
 xcaddy build \
     --with "github.com/greenpau/caddy-security@${CADDY_SECURITY_REF}" \
-    --with "github.com/greenpau/caddy-security/plugins/oauth-login-storage-consul@${CADDY_SECURITY_REF}" \
-    --with github.com/pteich/caddy-tlsconsul@v1.5.0
+    --with "github.com/greenpau/caddy-security/plugins/claims-enrichment-static@${CADDY_SECURITY_REF}"
 ```
 
 Apply the same `--with` form to every selected package in the table above.
@@ -109,23 +96,24 @@ companions, including concrete type aliases or parser imports.
 Root factory interfaces still alias `pkg/plugin`. Concrete companion types must
 be imported from their own package; their former production root aliases are
 removed. `optional_companions_test.go` retains test-only aliases for host tests.
-`testdata/companion_caddy` explicitly imports the complete companion inventory;
-`testdata/credential_companion_caddy` selects only SQLite credentials. The TLS
-trust fixture also declares its companion imports explicitly.
+The Caddy test entrypoints list their companion imports explicitly.
 
-Host preflight uses read-only typed metadata in `pkg/plugin`: SQLite paths,
-frozen refresh/OAuth/signing configuration and portal mounts. Module-ID admission
-continues to restrict root-owned ticket attachments to the SQLite/Consul ticket
-modules and SQLite SMTP delivery to the SQLite messaging module. Interface
-satisfaction alone never grants those ownership capabilities. Static Caddyfile
-claims validation is delegated to the explicitly registered companion's pure
-`ClaimsEnrichmentBindingValidator`; adaptation never opens a backend.
+Host preflight reads detached configuration through `pkg/plugin.FileStorage`.
+File-backed modules and prepared factories return an absolute, cleaned opening
+path, sibling suffixes, and a compatibility identifier where peers can safely
+share a file. Metadata performs no backend I/O or transfers of handles. The
+host snapshots this metadata before opening backends and checks aliases again
+before deferred start. Ticket providers opt into root-owned local attachment
+through `plugin.LocalIdentityAttachment`; attachment metadata alone grants no
+ownership. Durable messaging providers implement `plugin.MessagingDeliveryFactory`
+to borrow a queue for bounded SMTP delivery. Registration modules may validate
+their selected dependency modules through
+`plugin.RegistrationWorkflowBindingValidator`. Host claims adaptation uses
+`ClaimsEnrichmentBindingValidator` for pure validation.
 
-Host admission inspects detached `BackendConfig` snapshots and immutable
-`Factory.SQLiteConfig`/`Factory.SigningConfig` snapshots. These expose declarative
-opening paths for existing alias checks; they never transfer a runtime handle or
-permit mutation of prepared configuration. The SQLite secrets module uses a
-pointer `CaddyModule` receiver to avoid copying its runtime mutex.
+Offline companion commands use `RegisterSecurityCommands` and the host's
+private provisioning-file helpers. Keep module-specific parsing and mutations
+in the companion package.
 
 `plugins/consumer_test.go` loads every companion through Caddy without importing
 the parent app. It checks typed contracts, strict native decoding, unchanged
@@ -257,7 +245,7 @@ and define any worker shutdown ordering before sharing this resource mechanism.
 `OAuthLoginStoreFactory`. Its `OAuthLoginStoreConfig` returns copied name, driver
 and config-hash metadata; `NewOAuthLoginStore` consumes the frozen prepared
 configuration. It must not reread mutable exported module fields at deferred
-Start. The optional SQLite factory normalizes public defaults and duration spelling.
+Start. The external factories normalizes public defaults and duration spelling.
 Its descriptor hash establishes host factory agreement, not the provider namespace.
 
 The returned `OAuthLoginStore` embeds the public transaction interface and
@@ -283,12 +271,31 @@ through drain. No raw database open is needed for these checks. External path
 replacement after admission remains outside the guarantee.
 See [shared login storage](../../configuration-oauth-providers/references/shared-login-storage.md).
 
+## Documents storage factories
+
+`DocumentsStoreBackendModule.PrepareDocumentsStore` prepares an immutable
+`DocumentsStoreFactory` during app provisioning. `DocumentsStoreName` returns
+the declaration's name. `NewDocumentsStore` receives a normalized Documents
+config, the exact portal name and the runtime constructor context. The factory
+opens a fresh backend for the portal, which owns closing it when requests drain
+or candidate startup fails. Preparation validates settings and returns the
+immutable factory.
+
+The Caddyfile global `documents store <name>` block contains one `driver` line.
+The selected module receives the name and remaining block. Native JSON uses
+`App.DocumentsStoreConfigs` (`documents_stores`) and the inline `driver`
+selector. Each enabled portal selects one declared name using
+`documents api store <name>`. The host checks exact selection during
+provisioning and supplies the selected factories through
+`ServerOptions.DocumentsFactories`. Startup opens the selected stores.
+See [Documents storage configuration](../../configuration-authentication/references/documents.md).
+
 ## Managed refresh factories
 
 `RefreshStoreBackendModule.PrepareRefreshStore` returns an immutable
 `RefreshStoreFactory`; copied `ExternalStoreConfig` metadata comes from
 `RefreshStoreConfig`, and `NewRefreshStore` returns the exact public
-`tokenrefresh.ManagedStore`. The optional SQLite factory delegates pure parsing
+`tokenrefresh.ManagedStore`. The external factories delegates pure parsing
 and normalization, including equivalent timeout spelling, without opening the
 database. Runtime module fields are never reread at deferred Start. Reject
 invalid native selector bytes before JSON copying and raw module bytes before
@@ -341,7 +348,7 @@ An interface satisfied by a backend does not establish a usable root attachment.
 | Claims enrichment | `Server.GetGatekeeperByName` → `Gatekeeper.SetClaimsEnricher`; supported before publication through this host boundary |
 | External authorization | `Gatekeeper.SetExternalAuthorizer`; attached to the private root through the host binding and optional HTTP JSON factory |
 | Secrets | Host `SecretsManager` resolves values before root construction; separate adapter must preserve exact types and redact `GetConfig` metadata |
-| Messaging | `messaging.Config.AddProvider` preserves runtime injections through validation, excludes them from JSON, and is consumed by registry `SetMessaging`; bind after config restoration and before validation/construction; SQLite delivery uses the app-owned bounded worker |
+| Messaging | `messaging.Config.AddProvider` preserves runtime injections through validation, excludes them from JSON, and is consumed by registry `SetMessaging`; bind after config restoration and before validation/construction; leased delivery uses the app-owned bounded worker |
 | OAuth login storage | `NewServerWithOptions` and `ServerOptions.OAuthLoginStores`; the host validates every retained provider reference, supplies fresh named handles on each construction and closes them only after consumers drain and the root closes |
 | API-key authenticators | Validate `PolicyConfig`, then call its `AuthProxyConfig.AddAuthenticator` before `NewServer` on that same private graph. The root retains these runtime bindings and checks `HasAuthProxies`. Waiting to call `Gatekeeper.AddAuthenticators` after root construction fails for an injected-only realm |
 | Identity stores | Derive `Config.ExternalIdentityStores` through `ids.NewExternalIdentityStoreConfig` before validation and supply `ServerOptions.IdentityStores` before root construction. Exact names/kinds/realms, configured handles and persistence digests are validated; injected handles remain caller-owned. See [SQLite identities](../../configuration-identity-stores/references/sqlite-integration.md) |
@@ -398,18 +405,16 @@ companion needs its own native/text round trips, real authentication/authorizati
 E2E, backend failures and resource assertions. `app_external_authorization_test.go`
 checks the external binding and mixed-category cleanup; the HTTP JSON adapter's
 unit and TLS E2E tests qualify its service transport and protected requests.
-SQLite credential coverage lives in `plugins/credential-authenticators-sqlite/`,
-`app_credential_authenticators_test.go`, `command_api_key_test.go` and
-`credential_authenticator_sqlite_e2e_test.go`; its production TLS journey also
-checks CLI revocation, storage failure, reload and restart.
+Qualify external companions in their owning repositories with real backend
+and Caddy TLS tests. Shared host tests exercise typed factory wiring and
+storage admission separately.
 
 ## Messaging ownership
 
 `MessagingProviderBackendModule` supplies a validated name and a fresh
 `messaging.Provider`. Bind it into the app-private resolved messaging config
 before constructing the root. Runtime handles are excluded from native JSON.
-SQLite delivery is an explicit optional capability, not an assumed method of
-arbitrary providers. Its queue factory has no module-level Cleanup ownership.
+Leased delivery is an optional capability of a messaging provider. Its queue factory has no module-level Cleanup ownership.
 The app starts workers only at Start, drains producers before cancellation,
 joins every worker, disposes the root, then closes queues in reverse acquisition
 order. See [messaging configuration](../../configuration-messaging/SKILL.md) for
@@ -422,8 +427,8 @@ a fresh provider from only its selected identity and messaging dependencies.
 Restore descriptors before root validation; restore handles after opening those
 dependencies and before root construction. A descriptor supplied directly in
 native root config is rejected because the host must derive it from its module.
-Module validation stays free of storage I/O. Runtime checks reject aliased SQLite
-account/pending/outbox files before acquisition without reserving them as exclusive
+Module validation stays free of storage I/O. Runtime checks reject aliased file-backed
+account, pending and outbox files before acquisition without reserving them as exclusive
 local-file stores. The root never activates, rebinds or closes an injected registry.
 See [SQLite enrollment](../../configuration-registrations/references/sqlite-workflows.md)
 for explicit selection, policy, deployed origin/mount responsibility and recovery.
@@ -442,7 +447,7 @@ around signing or root construction.
 
 The optional RSA-PSS factory's private-key path and every explicit selected
 portal/policy KMS key read enter the common storage inventory before any backend
-opens. Check physical paths, existing-file identities and SQLite sidecars, then
+opens. Check physical paths, existing-file identities and declared sidecars, then
 recollect environment/directory-derived key reads during deferred startup before
 opening the candidate. Preserve each active runtime's original opening and
 physical paths. This preflight checks aliases; it does not make arbitrary
@@ -462,7 +467,7 @@ lazy memory attachments are not initialized by this check. Preserve dynamic opti
 especially HTTP login and identity attachment; a wrapper that loses the provider's attachment cannot
 validate its proof through a newly created fallback.
 
-The optional SQLite ticket module alone opts into
+Ticket modules can explicitly opt into
 `ServerOptions.IdentityProviderAttachmentStores` when its copied typed attachment
 has a nonempty target. Prepare the exact target name on the immutable app snapshot;
 require one configured built-in local declaration before factories run and pass
@@ -483,35 +488,9 @@ discard and close it, then construct a fresh instance. There is no unbind/reuse
 rollback contract. The root still never closes borrowed providers.
 
 Read-only host checks compare ticket database and sidecar paths with known
-optional backend and local/dropbox files before live factories run. SQLite secret
+optional backend and local/dropbox files before live factories run. SQLite companion secret
 snapshots were already read and closed during configuration resolution. Compatible
 ticket handles may share one canonical file, without exclusive local-snapshot
 reservations; different hardlink names and cross-category aliases are rejected.
 See [ticket configuration](../../configuration-ticket-providers/SKILL.md) for
 trusted issuance, private identity lifetime, browser cookies and recovery.
-
-## Consul identity, ticket and refresh companions
-
-The host-owned Consul companions implement the public typed backend contracts
-using `internal/consulstate`. One encrypted bounded document per category/name
-atomically owns each backend's records. Factories retain a borrowed Caddy client;
-logical cleanup never closes it. Read
-[Consul companions](../../configuration-state/references/consul-companions.md)
-before changing config defaults, schema, optimistic identity fences, replay
-history, generation retirement or deployment guarantees. Root state and local
-attachment ownership remain core concerns; do not implement a parallel portal
-session manager or bypass persistent refresh generation admission.
-
-## Consul credential and secrets companions
-
-`credential-authenticators-consul` implements fresh realm-bound API-key lookup
-through the existing app factory contract. `secrets-consul` snapshots one record
-during provisioning through the common secrets manager contract. Both reuse
-`internal/consulstate` and the configured Caddy Consul client; trusted public Go
-constructors supply issuance/revocation and secret mutation without public HTTP
-or CLI endpoints. Logical handles never own the global client. Read the
-[Consul API-key contract](../../configuration-authorization/references/consul-api-keys.md)
-and [Consul secrets contract](../../configuration-secrets/references/consul.md)
-before changing record identity, fresh lookup, snapshot/reload semantics or
-uncertain-write behavior. Secret module receivers must remain pointers because
-of their snapshot mutex; never copy their runtime state into native config.

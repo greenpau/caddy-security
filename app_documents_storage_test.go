@@ -17,6 +17,7 @@ package security
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -29,11 +30,11 @@ import (
 )
 
 func documentsStorageTestPortal(path string) *authn.PortalConfig {
-	return &authn.PortalConfig{Name: "documents", API: &authn.APIConfig{DocumentsEnabled: true}, Documents: &documents.Config{Database: path, PublicOrigin: "https://auth.example.test", BasePath: "/auth", Realms: []string{"local"}}}
+	return &authn.PortalConfig{Name: "documents", API: &authn.APIConfig{DocumentsEnabled: true}, Documents: &documents.Config{Store: path, PublicOrigin: "https://auth.example.test", BasePath: "/auth", Realms: []string{"local"}}}
 }
 
 func documentsStorageTestFile(path string) identityProviderStorageFile {
-	return identityProviderStorageFile{path: path, sqlite: true, documents: true, binding: documentsStorageBinding{documents.Protocol, "documents", "https://auth.example.test", "/auth"}}
+	return identityProviderStorageFile{path: path, managed: true, sidecars: testStorageSidecars, compatibility: "fake/documents", documents: true, binding: documentsStorageBinding{documents.Protocol, "documents", "https://auth.example.test", "/auth"}}
 }
 
 func TestDocumentsStorageWithoutTickets(t *testing.T) {
@@ -43,20 +44,20 @@ func TestDocumentsStorageWithoutTickets(t *testing.T) {
 			path := filepath.Join(dir, "private.db")
 			portal := documentsStorageTestPortal(path)
 			config := &authcrunch.Config{AuthenticationPortals: []*authn.PortalConfig{portal}}
-			app := new(App)
+			app := &App{documentsFiles: map[string]identityProviderStorageFile{path: documentsStorageTestFile(path)}}
 			switch category {
 			case "ticket":
-				app.identityProviders = []preparedIdentityProvider{{module: &SQLiteTicketIdentityProvider{Path: path}}}
+				app.identityProviders = []preparedIdentityProvider{{module: &fileStorageFixture{Path: path}}}
 			case "identity":
-				app.identityStores = []preparedIdentityStore{{module: &SQLiteIdentityStore{Path: path}}}
+				app.identityStores = []preparedIdentityStore{{module: &fileStorageFixture{Path: path}}}
 			case "messaging":
-				app.messagingProviders = []preparedMessagingProvider{{module: &SQLiteMessagingProvider{Path: path}}}
+				app.messagingProviders = []preparedMessagingProvider{{module: &fileStorageFixture{Path: path}}}
 			case "registration":
-				app.registrationWorkflows = []preparedRegistrationWorkflow{{module: &SQLiteRegistrationWorkflow{Path: path}}}
+				app.registrationWorkflows = []preparedRegistrationWorkflow{{module: &fileStorageFixture{Path: path}}}
 			case "credential":
-				app.credentialAuthenticators = []preparedCredentialAuthenticator{{module: &SQLiteCredentialAuthenticator{Path: path}}}
+				app.credentialAuthenticators = []preparedCredentialAuthenticator{{module: &fileStorageFixture{Path: path}}}
 			case "secret":
-				app.secretsManagers = []SecretsManager{&SQLiteSecretsManager{Path: path}}
+				app.secretsManagers = []SecretsManager{&fileStorageFixture{Path: path}}
 			case "local":
 				config.IdentityStores = []*ids.IdentityStoreConfig{{Kind: "local", Params: map[string]any{"path": path}}}
 			case "dropbox":
@@ -102,7 +103,7 @@ func TestDocumentsStorageAliases(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			first := documentsStorageTestFile(filepath.Join(dir, "documents.db"))
-			second := identityProviderStorageFile{path: filepath.Join(dir, "accounts.db"), sqlite: true}
+			second := identityProviderStorageFile{path: filepath.Join(dir, "accounts.db"), managed: true, sidecars: testStorageSidecars}
 			var retained string
 			sentinel := func(path string) {
 				t.Helper()
@@ -221,12 +222,18 @@ func TestDocumentsStorageManagedDirectories(t *testing.T) {
 }
 
 func TestDocumentsStorageTransition(t *testing.T) {
-	for _, kind := range []string{"same_binding", "portal", "origin", "mount", "protocol", "hardlink", "sidecar", "old_local", "old_documents", "unrelated", "distinct"} {
+	for _, kind := range []string{"same_binding", "driver", "missing_compatibility", "other_sidecars", "portal", "origin", "mount", "protocol", "hardlink", "sidecar", "old_local", "old_documents", "unrelated", "distinct"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			old := documentsStorageTestFile(filepath.Join(dir, "documents.db"))
 			next := old
 			switch kind {
+			case "driver":
+				next.compatibility = "different/documents"
+			case "missing_compatibility":
+				old.compatibility, next.compatibility = "", ""
+			case "other_sidecars":
+				next.sidecars = []string{"-different"}
 			case "portal":
 				next.binding.portal = "other"
 			case "origin":
@@ -247,10 +254,10 @@ func TestDocumentsStorageTransition(t *testing.T) {
 				next.path += "-journal"
 			case "old_local":
 				old.documents = false
-				old.sqlite = false
+				old.managed = false
 			case "old_documents":
 				next.documents = false
-				next.sqlite = false
+				next.managed = false
 			case "unrelated":
 				old.documents = false
 				next.documents = false
@@ -272,7 +279,7 @@ func TestDocumentsStorageTransition(t *testing.T) {
 func TestDocumentsStorageInventorySnapshot(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "accounts.db")
-	module := &SQLiteIdentityStore{Path: path}
+	module := &fileStorageFixture{Path: path}
 	app := &App{identityStores: []preparedIdentityStore{{module: module}}, OAuthRegistrationStore: &OAuthRegistrationStoreConfig{Path: filepath.Join(dir, "registrations")}}
 	config := &authcrunch.Config{State: &state.Config{Directory: filepath.Join(dir, "state")}}
 	if err := app.prepareStorageInventory(config); err != nil {
@@ -293,16 +300,16 @@ func TestDocumentsStorageInventorySnapshot(t *testing.T) {
 		}
 	}
 	portal := documentsStorageTestPortal(filepath.Join(dir, "documents.db"))
-	active := new(App)
+	active := &App{documentsFiles: map[string]identityProviderStorageFile{portal.Documents.Store: documentsStorageTestFile(portal.Documents.Store)}}
 	if err := active.prepareStorageInventory(&authcrunch.Config{AuthenticationPortals: []*authn.PortalConfig{portal}}); err != nil {
 		t.Fatal(err)
 	}
 	original := active.storageInventory.files[0]
-	portal.Documents.Database = path
+	portal.Documents.Store = path
 	portal.Documents.PublicOrigin = "https://changed.example.test"
 	portal.Documents.BasePath = "/changed"
 	portal.Name = "changed"
-	if active.storageInventory.files[0] != original {
+	if !reflect.DeepEqual(active.storageInventory.files[0], original) {
 		t.Fatal("native declaration mutation changed prepared Documents binding")
 	}
 }

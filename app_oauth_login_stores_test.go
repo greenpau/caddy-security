@@ -38,11 +38,10 @@ import (
 	"github.com/greenpau/go-authcrunch"
 	"github.com/greenpau/go-authcrunch/pkg/idp/oauth"
 	"github.com/greenpau/go-authcrunch/pkg/state"
-	storage "github.com/greenpau/go-authcrunch/plugins/oauth-login-storage/sqlite"
 )
 
-// This module wraps the real public SQLite store. The probe observes only the
-// host factory/ownership boundary; it does not emulate transaction semantics.
+// This probe wraps the upstream memory transaction implementation. Distinct
+// runtime handles borrow the same fixture store to test host-owned close.
 type oauthLoginTestModule struct {
 	Name     string `json:"name"`
 	Path     string `json:"path"`
@@ -56,6 +55,7 @@ type oauthLoginTestModule struct {
 type oauthLoginTestProbe struct {
 	claimsTestState
 	module      *oauthLoginTestModule
+	store       *oauth.MemoryLoginStore
 	mu          sync.Mutex
 	backends    []*oauthLoginTestBackend
 	namespace   string
@@ -96,26 +96,20 @@ func (m *oauthLoginTestModule) PrepareOAuthLoginStore() (OAuthLoginStoreFactory,
 	case "prepare_typed_nil":
 		return (*oauthLoginTestFactory)(nil), nil
 	}
-	config := storage.Config{Path: m.Path, Timeout: m.Timeout, Capacity: m.Capacity}
-	if err := config.Validate(); err != nil {
-		return nil, err
-	}
-	duration, err := time.ParseDuration(config.Timeout)
-	if err != nil {
-		return nil, err
-	}
-	config.Timeout = duration.String()
+	config := struct {
+		Path, Timeout string
+		Capacity      int
+	}{m.Path, m.Timeout, m.Capacity}
 	encoded, err := json.Marshal(config)
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256(encoded)
 	descriptor := OAuthLoginStoreConfig{Name: m.Name, Driver: "app_test", ConfigHash: hex.EncodeToString(digest[:])}
-	return &oauthLoginTestFactory{config: config, descriptor: descriptor, failure: m.Failure, probe: m.probe}, nil
+	return &oauthLoginTestFactory{descriptor: descriptor, failure: m.Failure, probe: m.probe}, nil
 }
 
 type oauthLoginTestFactory struct {
-	config     storage.Config
 	descriptor OAuthLoginStoreConfig
 	failure    string
 	probe      *oauthLoginTestProbe
@@ -153,12 +147,11 @@ func (f *oauthLoginTestFactory) NewOAuthLoginStore(ctx context.Context) (OAuthLo
 	case "resource_free":
 		return &oauthLoginMemoryBackend{MemoryLoginStore: oauth.NewMemoryLoginStore(), config: f.descriptor}, nil
 	}
-	store, err := storage.New(ctx, &f.config)
-	if err != nil {
-		return nil, err
-	}
-	backend := &oauthLoginTestBackend{Store: store, config: f.descriptor, failure: f.failure, probe: f.probe}
 	f.probe.mu.Lock()
+	if f.probe.store == nil {
+		f.probe.store = oauth.NewMemoryLoginStore()
+	}
+	backend := &oauthLoginTestBackend{MemoryLoginStore: f.probe.store, config: f.descriptor, failure: f.failure, probe: f.probe}
 	f.probe.backends = append(f.probe.backends, backend)
 	f.probe.mu.Unlock()
 	if f.failure == "construct" {
@@ -168,7 +161,7 @@ func (f *oauthLoginTestFactory) NewOAuthLoginStore(ctx context.Context) (OAuthLo
 }
 
 type oauthLoginTestBackend struct {
-	*storage.Store
+	*oauth.MemoryLoginStore
 	config  OAuthLoginStoreConfig
 	failure string
 	probe   *oauthLoginTestProbe
@@ -203,7 +196,7 @@ func (b *oauthLoginTestBackend) Create(ctx context.Context, namespace string, tx
 			return ctx.Err()
 		}
 	}
-	if err := b.Store.Create(ctx, namespace, tx); err != nil {
+	if err := b.MemoryLoginStore.Create(ctx, namespace, tx); err != nil {
 		return err
 	}
 	b.probe.mu.Lock()
@@ -221,14 +214,13 @@ func (b *oauthLoginTestBackend) Close() error {
 	if b.probe.onClose != nil {
 		b.probe.onClose()
 	}
-	err := b.Store.Close()
 	switch b.failure {
 	case "close_error":
 		return fmt.Errorf("private-oauth-store-diagnostic")
 	case "close_panic":
 		panic("private-oauth-store-diagnostic")
 	}
-	return err
+	return nil
 }
 
 // Promoted metadata and Close deliberately panic on this typed nil. Recovery
@@ -583,7 +575,7 @@ func TestAppOAuthLoginStoreSnapshotsAndDrain(t *testing.T) {
 	backend := probe.backends[0]
 	probe.mu.Unlock()
 	if got, err := backend.Get(t.Context(), namespace, tx.State); err != nil || got != tx {
-		t.Fatal("root transaction did not reach the public SQLite backend")
+		t.Fatal("root transaction did not reach the configured transaction backend")
 	}
 	hold := &lifecycleHold{entered: make(chan struct{}), release: make(chan struct{})}
 	probe.hold.Store(hold)
@@ -654,7 +646,7 @@ func TestAppOAuthLoginStoreSnapshotsAndDrain(t *testing.T) {
 		t.Fatal("factory returned the previous backend instance")
 	}
 	if got, err := fresh.Get(t.Context(), namespace, tx.State); err != nil || got != tx {
-		t.Fatal("app retirement purged durable pending evidence")
+		t.Fatal("app retirement purged pending evidence held by the backend")
 	}
 }
 

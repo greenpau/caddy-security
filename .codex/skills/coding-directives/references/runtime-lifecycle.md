@@ -167,19 +167,18 @@ single named identity store across portals; multiple stores pointing at the
 same file in one runtime are also rejected. Registration dropboxes use the same
 snapshot database and receive the same protection.
 
-Known SQLite storage also must be isolated from every actual portal/policy KMS
+Known file-backed storage must be isolated from every actual portal/policy KMS
 reader, including raw/native ordinary key configs without strict profiles.
 Inventory only metadata, retain the original opening paths and reparse dynamic
 KMS environment/directory sources before deferred construction. Compare candidate
 and active graphs in both directions: removing a candidate's refresh declaration
 does not permit its key reader to open the active app's database. A raw file
-open/close can release process-wide SQLite locks; namespace checks must precede
-such key reads. Physical aliases and database sidecars participate, while
+open/close can affect a file backend’s locks. Namespace checks precede such key reads. Physical aliases and database sidecars participate, while
 undeclared custom-plugin storage remains its owner's responsibility.
 
-Documents SQLite storage has a separate namespace safeguard. Before live
-construction, the app compares enabled Documents databases and their sidecars
-against known bundled backend files, local identity files and registration
+File-backed Documents adapters have a separate namespace safeguard. Before
+construction, the app compares enabled Documents files and declared sidecars
+with other known backend files, local identity files and registration
 dropboxes, and excludes managed state/client-registration directories. This
 check exists without a ticket provider. Every app retains detached resolved
 paths, including an app with no Documents feature, so a later candidate can
@@ -188,12 +187,11 @@ replacement, copy the active inventory under its mutex and release the mutex
 before filesystem checks; do not discard ownership merely because drain began.
 
 Only a cross-root reuse of the same canonical Documents file with the same
-protocol, portal, origin and mount binding is permitted. Another portal in one
+protocol, portal, origin and mount binding and compatible file metadata is permitted. Another portal in one
 candidate, a hardlink alias or a different binding conflicts. This exception
 does not waive local account-file reservations or persistent-root reload
 restrictions. Namespace checks read metadata and repeat before deferred startup;
-they neither reserve SQLite as a snapshot identity file nor replace its runtime
-ownership. External filesystem/path replacement and undeclared custom-plugin
+the backend retains runtime ownership and manages its own file locking. External filesystem/path replacement and undeclared custom-plugin
 storage remain outside this check. See
 [Documents storage and replacement](../../configuration-authentication/references/documents.md#storage-and-replacement)
 for operator-facing recovery and earlier provisioning-read boundaries.
@@ -250,7 +248,7 @@ ordinary portal refresh state are volatile, and named refresh selection is
 invalid. With it, completed authority and generated keys survive a stop/start;
 selected refresh families stay in their own database, bound to the root's durable
 namespace and configuration generation;
-root snapshots do not preserve pending requests. An explicitly selected SQLite
+root snapshots do not preserve pending requests. An explicitly selected external
 OAuth login store independently preserves upstream pending-login evidence until
 its own expiry. Closing a client does not purge a peer's pending work. This does
 not distribute completed portal sessions or direct-policy pending maps. See
@@ -315,7 +313,7 @@ go test -mod=readonly -race -count=1 -timeout=3m -run 'TestApp|TestCaddyLifecycl
 
 `TestAppRefreshStore*` qualifies immutable factories, runtime metadata, partial
 acquisition, deferred construction, root rejection and request drain with a real
-SQLite wrapper. `TestRefreshStoreStorage*` includes raw/native ordinary key
+external backend wrapper. `TestRefreshStoreStorage*` includes raw/native ordinary key
 readers after candidate removal, both graph directions and physical-path changes.
 Actual Caddy process/browser/client qualification is mapped in
 [managed refresh tests](../../testing-and-ci/references/test-surfaces.md#selected-refresh-storage).

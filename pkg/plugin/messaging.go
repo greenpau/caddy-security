@@ -16,6 +16,7 @@ package plugin
 
 import (
 	"context"
+	"time"
 
 	"github.com/greenpau/go-authcrunch/pkg/messaging"
 )
@@ -30,8 +31,25 @@ type MessagingProviderBackendModule interface {
 	NewMessagingProvider(context.Context) (messaging.Provider, error)
 }
 
-// MessagingDeliveryMetadata names the email transport selected by an outbox.
-// The host enables its SQLite delivery worker only for the SQLite module ID.
-type MessagingDeliveryMetadata interface {
+// MessagingDeliveryFactory opts a backend into the host's managed delivery
+// worker. The queue borrows the runtime returned by NewMessagingProvider and
+// may not close it. An empty provider name disables delivery.
+type MessagingDeliveryFactory interface {
 	DeliveryProviderName() string
+	NewMessagingDelivery(messaging.Provider) (MessagingDeliveryQueue, error)
+}
+
+// MessagingDeliveryQueue leases one message at a time. A nil message and
+// nil error indicate no available delivery.
+type MessagingDeliveryQueue interface {
+	ClaimDelivery(context.Context) (*MessagingDelivery, error)
+}
+
+// MessagingDelivery carries one claimed message and its acknowledgement.
+// The worker uses the lease deadline to reserve time for acknowledgement.
+type MessagingDelivery struct {
+	Subject, Body string
+	Recipients    []string
+	LeaseExpires  time.Time
+	Acknowledge   func(context.Context) error
 }

@@ -1,7 +1,7 @@
 # Trusted application ticket issuance
 
 The trusted application authenticates and authorizes its user before calling
-`plugins/identity-providers/sqlite.Provider.Issue`. The Caddy adapter creates no
+`github.com/greenpau/go-authcrunch-sqlite/ticket.Provider.Issue`. The Caddy adapter creates no
 issuer HTTP service or command. An issuer route used by the repository tests is
 test-only; copying it without real authentication would let callers choose login
 identity and roles.
@@ -29,7 +29,7 @@ import (
     "net/url"
 
     "github.com/greenpau/go-authcrunch/pkg/idp"
-    tickets "github.com/greenpau/go-authcrunch/plugins/identity-providers/sqlite"
+    tickets "github.com/greenpau/go-authcrunch-sqlite/ticket"
 )
 
 // completedIdentity comes from the application's completed authentication and
@@ -80,5 +80,6 @@ in the issuer. Backend name and realm alignment alone cannot reproduce that stat
 For acceptance, use the actual authenticated application flow and Caddy TLS
 callback, verify the resulting token independently, reject anonymous/wrong issuer
 credentials before issuance, and prove that browser-supplied subject, role and
-callback values cannot influence the verified result. The repository's ticket
-E2E fixture demonstrates this boundary without adding a production issuer route.
+callback values cannot influence the verified result. The companion's ticket
+E2E fixture demonstrates this boundary.
+[SQLite companion ticket journey](https://github.com/greenpau/caddy-security-sqlite/blob/main/ticket_e2e_test.go)

@@ -16,13 +16,12 @@ package security
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
+	"github.com/greenpau/caddy-security/pkg/plugin"
 	"github.com/greenpau/go-authcrunch/pkg/credentials"
 	"github.com/greenpau/go-authcrunch/pkg/messaging"
-	messagingsqlite "github.com/greenpau/go-authcrunch/plugins/messaging/sqlite"
 	"go.uber.org/zap"
 )
 
@@ -32,16 +31,11 @@ const (
 	messagingPollInterval    = time.Second
 )
 
-type messagingQueue interface {
-	Claim(context.Context) (*messagingsqlite.Message, error)
-	Acknowledge(context.Context, int64, string) error
-}
-
-// sqliteMessagingWorker owns no queue: the app stops and joins it before closing
+// messagingWorker owns no queue: the app stops and joins it before closing
 // the provider. Successful queue acceptance does not prove recipient delivery.
 // SMTP acceptance followed by a lost acknowledgement can deliver twice.
-type sqliteMessagingWorker struct {
-	queue       messagingQueue
+type messagingWorker struct {
+	queue       plugin.MessagingDeliveryQueue
 	send        func(context.Context, *messaging.SendInput) error
 	credentials *credentials.GenericCredential
 	logger      *zap.Logger
@@ -51,7 +45,7 @@ type sqliteMessagingWorker struct {
 	stopped     bool
 }
 
-func (w *sqliteMessagingWorker) start() {
+func (w *messagingWorker) start() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stopped || w.done != nil {
@@ -66,7 +60,7 @@ func (w *sqliteMessagingWorker) start() {
 	}()
 }
 
-func (w *sqliteMessagingWorker) stop() {
+func (w *messagingWorker) stop() {
 	w.mu.Lock()
 	w.stopped = true
 	done := w.done
@@ -79,7 +73,7 @@ func (w *sqliteMessagingWorker) stop() {
 	}
 }
 
-func (w *sqliteMessagingWorker) run(ctx context.Context) {
+func (w *messagingWorker) run(ctx context.Context) {
 	for ctx.Err() == nil {
 		if w.deliver(ctx) {
 			continue
@@ -96,25 +90,29 @@ func (w *sqliteMessagingWorker) run(ctx context.Context) {
 
 // deliver attempts one claim. Failures remain leased: retrying an uncertain
 // SMTP send or database mutation immediately can duplicate accepted work.
-func (w *sqliteMessagingWorker) deliver(ctx context.Context) bool {
+func (w *messagingWorker) deliver(ctx context.Context) bool {
 	claimCtx, cancel := context.WithTimeout(ctx, messagingQueueTimeout)
-	message, err := w.queue.Claim(claimCtx)
+	message, err := w.queue.ClaimDelivery(claimCtx)
 	cancel()
 	if err != nil {
-		if !errors.Is(err, messagingsqlite.ErrEmpty) && ctx.Err() == nil {
-			w.warn("SQLite messaging claim failed")
+		if ctx.Err() == nil {
+			w.warn("messaging claim failed")
 		}
 		return false
 	}
 	if message == nil || ctx.Err() != nil {
 		return false
 	}
+	if message.Acknowledge == nil {
+		w.warn("messaging claim has no acknowledgement")
+		return false
+	}
 	// Claim's stored timestamp is authoritative; reserve time for acknowledgement
 	// even if lock contention or scheduling used much of the lease already.
-	deadline := time.Unix(message.LeaseExpiresAt, 0).Add(-messagingQueueTimeout)
+	deadline := message.LeaseExpires.Add(-messagingQueueTimeout)
 	now := time.Now()
 	if !deadline.After(now) {
-		w.warn("SQLite messaging lease has insufficient delivery time")
+		w.warn("messaging lease has insufficient delivery time")
 		return false
 	}
 	if cap := now.Add(messagingDeliveryTimeout); cap.Before(deadline) {
@@ -128,23 +126,23 @@ func (w *sqliteMessagingWorker) deliver(ctx context.Context) bool {
 	cancel()
 	if err != nil {
 		if ctx.Err() == nil {
-			w.warn("SQLite messaging delivery failed")
+			w.warn("messaging delivery failed")
 		}
 		return false
 	}
 	// Cancellation after SMTP success must still permit a bounded acknowledgement.
 	// The provider remains open until this worker returns, including during cleanup.
 	ackCtx, cancel := context.WithTimeout(context.Background(), messagingQueueTimeout)
-	err = w.queue.Acknowledge(ackCtx, message.ID, message.Lease)
+	err = message.Acknowledge(ackCtx)
 	cancel()
 	if err != nil {
-		w.warn("SQLite messaging acknowledgement failed")
+		w.warn("messaging acknowledgement failed")
 		return false
 	}
 	return true
 }
 
-func (w *sqliteMessagingWorker) warn(message string) {
+func (w *messagingWorker) warn(message string) {
 	if w.logger != nil {
 		// No provider errors, payloads, recipient addresses, credentials or leases.
 		w.logger.Warn(message)

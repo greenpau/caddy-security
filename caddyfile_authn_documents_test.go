@@ -30,10 +30,10 @@ import (
 	"go.uber.org/zap"
 )
 
-const documentsTestRequired = "enable documents api\ndocuments api database /private/documents.db\ndocuments api public origin https://auth.example.test\ndocuments api realms local\n"
+const documentsTestRequired = "enable documents api\ndocuments api store vault\ndocuments api public origin https://auth.example.test\ndocuments api realms local\n"
 
 func TestPortalDocumentsParsing(t *testing.T) {
-	defaults := &documents.Config{Database: "/private/documents.db", PublicOrigin: "https://auth.example.test", Realms: []string{"local"}}
+	defaults := &documents.Config{Store: "vault", PublicOrigin: "https://auth.example.test", Realms: []string{"local"}}
 	if err := defaults.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -54,9 +54,9 @@ func TestPortalDocumentsParsing(t *testing.T) {
 			"documents api base path /tenant/auth\ndocuments api max file bytes 32\ndocuments api max user bytes 64\ndocuments api max total bytes 128\n" +
 			"documents api max user files 2\ndocuments api max total files 3\ndocuments api max keys 4\ndocuments api max recipients 2\ndocuments api upload ttl seconds 60", true, &all},
 		{"disabled", "disable documents api", false, &documents.Config{}},
-		{"storage only", "documents api database relative-unused", false, &documents.Config{Database: "relative-unused"}},
-		{"disabled invalid semantics", "disable documents api\ndocuments api database ignored\ndocuments api public origin http://unused\ndocuments api base path relative\ndocuments api realms local local\ndocuments api upload ttl seconds 1", false,
-			&documents.Config{Database: "ignored", PublicOrigin: "http://unused", BasePath: "relative", Realms: []string{"local", "local"}, UploadTTLSeconds: 1}},
+		{"storage only", "documents api store relative-unused", false, &documents.Config{Store: "relative-unused"}},
+		{"disabled invalid semantics", "disable documents api\ndocuments api store ignored\ndocuments api public origin http://unused\ndocuments api base path relative\ndocuments api realms local local\ndocuments api upload ttl seconds 1", false,
+			&documents.Config{Store: "ignored", PublicOrigin: "http://unused", BasePath: "relative", Realms: []string{"local", "local"}, UploadTTLSeconds: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := tokenRefreshTestApp(t, "enable admin api\nenable admin api private key export\n"+tc.body)
@@ -87,18 +87,18 @@ func TestPortalDocumentsParsing(t *testing.T) {
 
 func TestPortalDocumentsParsingRejects(t *testing.T) {
 	cases := []string{
-		"enable documents", "enable documents api extra", "enable documents api\n", "documents api", "documents api database", "documents api database \"\"",
-		"documents api database \" \"", "documents api database /private/a extra", "\"enable documents api\"", "enable \"documents api\"",
+		"enable documents", "enable documents api extra", "enable documents api\n", "documents api", "documents api store", "documents api store \"\"",
+		"documents api store \" \"", "documents api store /private/a extra", "\"enable documents api\"", "enable \"documents api\"",
 		"documents \"api database\" /private/a", "documents api \"public origin\" https://auth.example.test", "documents api unknown 1",
 		"documents api max keys -1", "disable documents api\ndocuments api max file bytes -1", "documents api max keys 1000001",
 		"documents api max file bytes 999999999999999999999", "documents api max keys 1m",
 		"enable documents api\ndisable documents api", "disable documents api\ndisable documents api",
-		"documents api database one\ndocuments api database two",
-		"enable documents api {\n}", "documents api database /private/a {\n}", "documents api database }",
-		"documents api database /private/a\nprivate-continuation-sentinel secret-value",
-		"documents api database \"bad\nvalue\"",
+		"documents api store one\ndocuments api store two",
+		"enable documents api {\n}", "documents api store /private/a {\n}", "documents api store }",
+		"documents api store /private/a\nprivate-continuation-sentinel secret-value",
+		"documents api store \"bad\nvalue\"",
 	}
-	for _, line := range []string{"documents api database /private/documents.db\n", "documents api public origin https://auth.example.test\n", "documents api realms local\n"} {
+	for _, line := range []string{"documents api store vault\n", "documents api public origin https://auth.example.test\n", "documents api realms local\n"} {
 		cases = append(cases, strings.Replace(documentsTestRequired, line, "", 1))
 	}
 	for _, suffix := range []string{
@@ -123,7 +123,7 @@ func TestPortalDocumentsParsingRejects(t *testing.T) {
 func TestPortalDocumentsImportsAndNoIO(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "absent", "quoted documents.db")
-	body := strings.Replace(documentsTestRequired, "/private/documents.db", fmt.Sprintf("%q", path), 1)
+	body := strings.Replace(documentsTestRequired, "vault", fmt.Sprintf("%q", path), 1)
 	file := filepath.Join(dir, "documents.Caddyfile")
 	if err := os.WriteFile(file, []byte(body), 0600); err != nil {
 		t.Fatal(err)
@@ -146,17 +146,17 @@ func TestPortalDocumentsImportsAndNoIO(t *testing.T) {
 func TestPortalDocumentsQuotedBraces(t *testing.T) {
 	for _, value := range []string{"{", "}"} {
 		t.Run(value, func(t *testing.T) {
-			input := cookiePortalInput("disable documents api\ndocuments api database " + fmt.Sprintf("%q", value) + "\nenable admin api")
+			input := cookiePortalInput("disable documents api\ndocuments api store " + fmt.Sprintf("%q", value) + "\nenable admin api")
 			data, _, err := caddyconfig.GetAdapter("caddyfile").Adapt([]byte("{\n"+input+"\n}"), nil)
 			if err != nil || len(data) == 0 {
 				t.Fatal("quoted Documents value became a structural brace", err)
 			}
-			app := tokenRefreshTestApp(t, "disable documents api\ndocuments api database "+fmt.Sprintf("%q", value)+"\nenable admin api")
+			app := tokenRefreshTestApp(t, "disable documents api\ndocuments api store "+fmt.Sprintf("%q", value)+"\nenable admin api")
 			if err := resolveDocumentsTestApp(t, app, nil); err != nil {
 				t.Fatal(err)
 			}
 			p := app.Config.AuthenticationPortals[0]
-			if p.Documents.Database != value || p.API.DocumentsEnabled || !p.API.AdminEnabled {
+			if p.Documents.Store != value || p.API.DocumentsEnabled || !p.API.AdminEnabled {
 				t.Fatal("quoted Documents argument changed or consumed the following directive")
 			}
 		})
@@ -169,11 +169,11 @@ func documentsResolutionApp(t *testing.T, native bool, reference func(string) st
 		app := tokenRefreshTestApp(t, "enable admin api")
 		p := app.Config.AuthenticationPortals[0]
 		p.API.DocumentsEnabled = true
-		p.Documents = &documents.Config{Database: reference("database"), PublicOrigin: reference("origin"), BasePath: reference("mount"), Realms: []string{reference("realm")}, MaxFileBytes: 32}
+		p.Documents = &documents.Config{Store: reference("store"), PublicOrigin: reference("origin"), BasePath: reference("mount"), Realms: []string{reference("realm")}, MaxFileBytes: 32}
 		return app
 	}
 	body := "enable admin api\nenable documents api\n"
-	for _, field := range []struct{ key, directive string }{{"database", "database"}, {"origin", "public origin"}, {"mount", "base path"}, {"realm", "realms"}, {"bytes", "max file bytes"}} {
+	for _, field := range []struct{ key, directive string }{{"store", "store"}, {"origin", "public origin"}, {"mount", "base path"}, {"realm", "realms"}, {"bytes", "max file bytes"}} {
 		body += "documents api " + field.directive + " " + fmt.Sprintf("%q", reference(field.key)) + "\n"
 	}
 	return tokenRefreshTestApp(t, body)
@@ -185,7 +185,7 @@ func resolveDocumentsTestApp(t *testing.T, app *App, values map[string]string) e
 }
 
 func TestPortalDocumentsResolution(t *testing.T) {
-	values := map[string]string{"database": "/private/quoted documents.db", "origin": "https://auth.example.test", "mount": "/tenant/auth", "realm": "corp, west", "bytes": "32"}
+	values := map[string]string{"store": "quoted vault", "origin": "https://auth.example.test", "mount": "/tenant/auth", "realm": "corp, west", "bytes": "32"}
 	for _, native := range []bool{false, true} {
 		for _, source := range []string{"environment", "secrets"} {
 			t.Run(fmt.Sprintf("native=%t/%s", native, source), func(t *testing.T) {
@@ -211,7 +211,7 @@ func TestPortalDocumentsResolution(t *testing.T) {
 					t.Fatal(err)
 				}
 				p := restored.Config.AuthenticationPortals[0]
-				want := &documents.Config{Database: values["database"], PublicOrigin: values["origin"], BasePath: values["mount"], Realms: []string{values["realm"]}, MaxFileBytes: 32}
+				want := &documents.Config{Store: values["store"], PublicOrigin: values["origin"], BasePath: values["mount"], Realms: []string{values["realm"]}, MaxFileBytes: 32}
 				if err := want.Validate(); err != nil {
 					t.Fatal(err)
 				}
@@ -233,13 +233,13 @@ func TestPortalDocumentsResolution(t *testing.T) {
 func TestPortalDocumentsExactAndDisabledResolution(t *testing.T) {
 	for _, native := range []bool{false, true} {
 		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
-			values := map[string]string{"database": "/private/literal {env.NOT_EXPANDED}.db", "origin": "https://auth.example.test", "mount": "/auth", "realm": "corp, west", "bytes": "32"}
+			values := map[string]string{"store": "vault {env.NOT_EXPANDED}", "origin": "https://auth.example.test", "mount": "/auth", "realm": "corp, west", "bytes": "32"}
 			app := documentsResolutionApp(t, native, func(key string) string { return "secrets:oauth:" + key })
 			if err := resolveDocumentsTestApp(t, app, values); err != nil {
 				t.Fatal("inserted literal brace was expanded again", err)
 			}
-			if got := app.Config.AuthenticationPortals[0].Documents.Database; got != values["database"] {
-				t.Fatal("resolved database argument changed")
+			if got := app.Config.AuthenticationPortals[0].Documents.Store; got != values["store"] {
+				t.Fatal("resolved store name changed")
 			}
 			app = documentsResolutionApp(t, native, func(key string) string { return "secrets:oauth:" + key })
 			if native {
@@ -248,12 +248,12 @@ func TestPortalDocumentsExactAndDisabledResolution(t *testing.T) {
 			} else {
 				app.PortalDocumentsDirectives["portal"][0] = "disable documents api"
 			}
-			values["database"], values["origin"], values["mount"], values["realm"] = "unused", "http://unused", "invalid", "realm"
+			values["store"], values["origin"], values["mount"], values["realm"] = "unused", "http://unused", "invalid", "realm"
 			if err := resolveDocumentsTestApp(t, app, values); err != nil {
 				t.Fatal("disabled settings lost opt-out semantics", err)
 			}
 			p := app.Config.AuthenticationPortals[0]
-			if p.API.DocumentsEnabled || p.Documents.Database != "unused" || p.Documents.BasePath != "invalid" {
+			if p.API.DocumentsEnabled || p.Documents.Store != "unused" || p.Documents.BasePath != "invalid" {
 				t.Fatal("disabled references were skipped or normalized")
 			}
 			if !native {
@@ -271,8 +271,8 @@ func TestPortalDocumentsExactAndDisabledResolution(t *testing.T) {
 func TestPortalDocumentsResolutionRejects(t *testing.T) {
 	for _, native := range []bool{false, true} {
 		for name, edit := range map[string]func(map[string]string){
-			"missing":        func(v map[string]string) { delete(v, "database") },
-			"empty":          func(v map[string]string) { v["database"] = "" },
+			"missing":        func(v map[string]string) { delete(v, "store") },
+			"empty":          func(v map[string]string) { v["store"] = "" },
 			"whitespace":     func(v map[string]string) { v["realm"] = " " },
 			"multiline":      func(v map[string]string) { v["mount"] = "/auth\nother" },
 			"noncanonical":   func(v map[string]string) { v["origin"] = "https://AUTH.example.test" },
@@ -280,7 +280,7 @@ func TestPortalDocumentsResolutionRejects(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("native=%t/%s", native, name), func(t *testing.T) {
 				app := documentsResolutionApp(t, native, func(key string) string { return "secrets:oauth:" + key })
-				values := map[string]string{"database": "/private/documents.db", "origin": "https://auth.example.test", "mount": "/auth", "realm": "local", "bytes": "32"}
+				values := map[string]string{"store": "vault", "origin": "https://auth.example.test", "mount": "/auth", "realm": "local", "bytes": "32"}
 				edit(values)
 				if err := resolveDocumentsTestApp(t, app, values); err == nil {
 					t.Fatal("invalid resolved Documents settings accepted")
@@ -299,9 +299,9 @@ func TestPortalDocumentsResolutionRejects(t *testing.T) {
 		"raw multiline": func(a *App) {
 			a.PortalDocumentsDirectives["portal"] = []string{"disable documents api\nenable documents api"}
 		},
-		"empty token": func(a *App) { a.PortalDocumentsDirectives["portal"] = []string{"documents api database \"\""} },
+		"empty token": func(a *App) { a.PortalDocumentsDirectives["portal"] = []string{"documents api store \"\""} },
 		"duplicate realm": func(a *App) {
-			a.PortalDocumentsDirectives["portal"] = []string{"enable documents api", "documents api database /private/documents.db", "documents api public origin https://auth.example.test", "documents api realms local local"}
+			a.PortalDocumentsDirectives["portal"] = []string{"enable documents api", "documents api store vault", "documents api public origin https://auth.example.test", "documents api realms local local"}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -324,7 +324,7 @@ func TestPortalDocumentsResolvedRealmCollision(t *testing.T) {
 			} else {
 				app.PortalDocumentsDirectives["portal"][4] += " secrets:oauth:second"
 			}
-			values := map[string]string{"database": "/private/documents.db", "origin": "https://auth.example.test", "mount": "/auth", "realm": "local", "second": "local", "bytes": "32"}
+			values := map[string]string{"store": "vault", "origin": "https://auth.example.test", "mount": "/auth", "realm": "local", "second": "local", "bytes": "32"}
 			if err := resolveDocumentsTestApp(t, app, values); err == nil {
 				t.Fatal("duplicate realms created by replacement were accepted")
 			}

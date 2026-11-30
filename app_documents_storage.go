@@ -37,7 +37,11 @@ type appStorageInventory struct {
 }
 
 func (app *App) prepareStorageInventory(config *authcrunch.Config) error {
-	inventory := appStorageInventory{files: app.configuredStorageFiles(config)}
+	files, err := app.configuredStorageFiles(config)
+	if err != nil {
+		return err
+	}
+	inventory := appStorageInventory{files: files}
 	keyFiles, err := app.configuredAccessKeyFiles(config)
 	if err != nil {
 		return err
@@ -52,10 +56,10 @@ func (app *App) prepareStorageInventory(config *authcrunch.Config) error {
 				return fmt.Errorf("documents API storage configuration is unavailable")
 			}
 			c := portal.Documents
-			inventory.files = append(inventory.files, identityProviderStorageFile{
-				path: c.Database, sqlite: true, documents: true,
-				binding: documentsStorageBinding{documents.Protocol, portal.Name, c.PublicOrigin, c.BasePath},
-			})
+			if file, ok := app.documentsFiles[c.Store]; ok {
+				file.binding = documentsStorageBinding{documents.Protocol, portal.Name, c.PublicOrigin, c.BasePath}
+				inventory.files = append(inventory.files, file)
+			}
 		}
 		if config.State != nil {
 			inventory.directories = append(inventory.directories, config.State.Directory)
@@ -191,9 +195,9 @@ func validateDocumentsStoragePair(first, second identityProviderStorageFile, tra
 	if err != nil {
 		return fmt.Errorf("documents API storage namespace is unavailable")
 	}
-	// Across roots, the same bound SQLite file may be reopened. Hardlink aliases
-	// cannot use this exception because their rollback-journal names differ.
-	if transition && first.documents && second.documents && paths[0] == other[0] && first.binding == second.binding {
+	// Across roots, the same bound file may be reopened. Hardlink aliases
+	// cannot use this exception because their ancillary file names differ.
+	if transition && first.documents && second.documents && paths[0] == other[0] && first.binding == second.binding && sharedFileStorage(first, second) {
 		return nil
 	}
 	for _, path := range paths {

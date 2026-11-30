@@ -8,7 +8,7 @@
 			enable identity store localdb
 			enable admin api
 			enable documents api
-			documents api database "/private/caddy documents/literal.db"
+			documents api store vault
 			documents api public origin https://localhost:8443
 			documents api base path /tenant/auth
 			documents api realms local
@@ -24,7 +24,7 @@
 		authentication portal deferred {
 			enable identity store localdb
 			enable documents api
-			documents api database {env.DOCUMENTS_FIXTURE_DATABASE}
+			documents api store {env.DOCUMENTS_FIXTURE_STORE}
 			documents api public origin {env.DOCUMENTS_FIXTURE_ORIGIN}
 			documents api base path {env.DOCUMENTS_FIXTURE_MOUNT}
 			documents api realms {env.DOCUMENTS_FIXTURE_REALM}
@@ -33,11 +33,11 @@
 		authentication portal disabled {
 			enable identity store localdb
 			disable documents api
-			documents api database relative-unused
+			documents api store vault
 		}
 		authentication portal storageonly {
 			enable identity store localdb
-			documents api database ignored
+			documents api store vault
 			documents api base path unused
 		}
 	}

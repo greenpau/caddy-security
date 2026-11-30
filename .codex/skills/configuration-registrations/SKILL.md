@@ -25,7 +25,7 @@ that identity store get registration enabled for that store and the registry is
 attached at runtime. Legacy registrations are selected automatically for eligible
 portals unless a nonempty explicit `enable user registration <name> [<name>...]`
 selection is supplied. The portal must also enable each selected registry's
-identity store. SQLite workflows require explicit registration selection.
+identity store. External workflows require explicit registration selection.
 
 ## Shape
 
@@ -101,7 +101,7 @@ the opposite of the last configured rule. For a simple allow list, use only
 
 Coordinate the `email provider` value with `configuration-messaging`; despite
 the directive name, authcrunch can notify through a matching email or file
-messaging provider or a bound SQLite outbox. Coordinate identity store names with
+messaging provider or a bound external outbox. Coordinate identity store names with
 `configuration-identity-stores`.
 
 ## Workflow Notes
@@ -157,7 +157,7 @@ The adaptation/resolution fixture verifies configuration shape and defaults,
 not a registration journey. `TestCaddyPasswordArgon2E2E/public-registration`
 uses the actual executable and a disposable file sender to reject valid, malformed
 and whitespace-padded bcrypt/Argon2 imports without a message or persisted user;
-ordinary plaintext reaches confirmation-message delivery. `TestCaddySQLiteMessagingE2E`
+ordinary plaintext reaches confirmation-message delivery. the SQLite companion E2E
 also qualifies legacy confirmation, the separate dropbox and administrator
 notification through real TLS Caddy and SMTP, including restart and worker
 cleanup. It deliberately verifies that confirmation alone does not create a login

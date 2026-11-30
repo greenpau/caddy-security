@@ -15,7 +15,6 @@
 package security
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -41,10 +40,21 @@ func documentsTestApp(t *testing.T) *App {
 	cfg.UserRegistration = nil
 	cfg.AuthenticationPortals[0].API = &authn.APIConfig{DocumentsEnabled: true, ProfileEnabled: true, AdminEnabled: true}
 	cfg.AuthenticationPortals[0].Documents = &documents.Config{
-		Database:     filepath.Join(directory, "documents.db"),
+		Store:        "vault",
 		PublicOrigin: "https://portal.example.test", BasePath: "/tenant/auth", Realms: []string{"local"},
 	}
-	return &App{Config: cfg}
+	return &App{Config: cfg, DocumentsStoreConfigs: []json.RawMessage{
+		caddyconfig.JSONModuleObject(&documentsTestModule{Name: "vault", Path: filepath.Join(directory, "documents.db")}, "driver", "vault_test", nil),
+	}}
+}
+
+func documentsTestAppPath(t *testing.T, app *App) string {
+	t.Helper()
+	var declaration documentsTestModule
+	if err := json.Unmarshal(app.DocumentsStoreConfigs[0], &declaration); err != nil {
+		t.Fatal(err)
+	}
+	return declaration.Path
 }
 
 func provisionDocumentsTestApp(t *testing.T, app *App) error {
@@ -65,16 +75,16 @@ func TestAppDocumentsSnapshots(t *testing.T) {
 			t.Run(fmt.Sprintf("native=%t/persistent=%t", native, persistent), func(t *testing.T) {
 				app := documentsTestApp(t)
 				portal := app.Config.AuthenticationPortals[0]
-				database := portal.Documents.Database
-				t.Setenv("APP_DOCUMENTS_DATABASE", database)
+				database := documentsTestAppPath(t, app)
+				t.Setenv("APP_DOCUMENTS_STORE", "vault")
 				if native {
-					portal.Documents.Database = "{env.APP_DOCUMENTS_DATABASE}"
+					portal.Documents.Store = "{env.APP_DOCUMENTS_STORE}"
 					portal.Documents.Realms[0] = "secrets:oauth:realm"
 				} else {
 					portal.Documents = nil
 					portal.API.DocumentsEnabled = false
 					app.PortalDocumentsDirectives = map[string][]string{"portal": {
-						"enable documents api", "documents api database {env.APP_DOCUMENTS_DATABASE}",
+						"enable documents api", "documents api store {env.APP_DOCUMENTS_STORE}",
 						"documents api public origin https://portal.example.test", "documents api base path /tenant/auth",
 						"documents api realms secrets:oauth:realm",
 					}}
@@ -113,16 +123,16 @@ func TestAppDocumentsSnapshots(t *testing.T) {
 						}
 					}
 					private := app.runtimeConfig.AuthenticationPortals[0]
-					if private.Documents.Database != database || private.Documents.Realms[0] != "local" || !private.API.DocumentsEnabled || !private.API.AdminEnabled || !private.API.ProfileEnabled {
+					if private.Documents.Store != "vault" || private.Documents.Realms[0] != "local" || !private.API.DocumentsEnabled || !private.API.AdminEnabled || !private.API.ProfileEnabled {
 						t.Fatal("private Documents snapshot retained unresolved values or lost API flags")
 					}
 				}
 				if native {
 					portal.Documents.Realms[0] = "mutated"
 					portal.Documents.BasePath = "/mutated"
-					portal.Documents.Database = "invalid"
+					portal.Documents.Store = "invalid"
 				} else {
-					app.PortalDocumentsDirectives["portal"][1] = "documents api database invalid"
+					app.PortalDocumentsDirectives["portal"][1] = "documents api store invalid"
 				}
 				portal.API.DocumentsEnabled = false
 				if err := app.validatePortalMount("portal", "/tenant/auth"); err != nil {
@@ -150,7 +160,7 @@ func TestAppDocumentsDisabledStorage(t *testing.T) {
 			app := documentsTestApp(t)
 			portal := app.Config.AuthenticationPortals[0]
 			path := filepath.Join(t.TempDir(), "missing", "documents.db")
-			portal.Documents = &documents.Config{Database: path, BasePath: "unused", MaxFileBytes: -1}
+			portal.Documents = &documents.Config{Store: "unavailable", BasePath: "unused", MaxFileBytes: -1}
 			if api {
 				portal.API.DocumentsEnabled = false
 			} else {
@@ -187,14 +197,17 @@ func TestAppDocumentsRejectedCandidates(t *testing.T) {
 			a.Config.AuthenticationPortals[0].IdentityStores = []string{"other"}
 		}, "documents realm must identify exactly one supported identity store"},
 		{"reserved mount", func(a *App) { a.Config.AuthenticationPortals[0].Documents.BasePath = "/api" }, "invalid documents configuration"},
-		{"missing parent", func(a *App) { a.Config.AuthenticationPortals[0].Documents.Database += "/missing/documents.db" }, "configure documents"},
+		{"missing selection", func(a *App) { a.Config.AuthenticationPortals[0].Documents.Store = "absent" }, "declared documents store"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := documentsTestApp(t)
-			database := app.Config.AuthenticationPortals[0].Documents.Database
+			database := documentsTestAppPath(t, app)
 			tc.edit(app)
 			before, _ := json.Marshal(app)
 			err := provisionDocumentsTestApp(t, app)
+			if err == nil {
+				err = app.Start()
+			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) || app.server != nil {
 				t.Fatalf("Documents candidate did not reach intended validation boundary: %v", err)
 			}
@@ -215,13 +228,13 @@ func TestAppDocumentsPrivateFailureSnapshot(t *testing.T) {
 		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
 			app := documentsTestApp(t)
 			portal := app.Config.AuthenticationPortals[0]
-			database := portal.Documents.Database
+			database := documentsTestAppPath(t, app)
 			if native {
 				portal.Documents.PublicOrigin = "secrets:oauth:origin"
 			} else {
 				portal.API.DocumentsEnabled, portal.Documents = false, nil
 				app.PortalDocumentsDirectives = map[string][]string{"portal": {
-					"enable documents api", encodeOAuthDirective([]string{"documents", "api", "database", database}),
+					"enable documents api", encodeOAuthDirective([]string{"documents", "api", "store", "vault"}),
 					"documents api public origin secrets:oauth:origin", "documents api realms local",
 				}}
 			}
@@ -239,36 +252,5 @@ func TestAppDocumentsPrivateFailureSnapshot(t *testing.T) {
 				t.Fatal("private Documents failure opened storage")
 			}
 		})
-	}
-}
-
-func TestAppDocumentsCloseThenReopen(t *testing.T) {
-	app := documentsTestApp(t)
-	cfg := *app.Config.AuthenticationPortals[0].Documents
-	if err := provisionDocumentsTestApp(t, app); err != nil {
-		t.Fatal(err)
-	}
-	store, err := documents.Open(context.Background(), cfg, "portal")
-	if err != nil {
-		t.Fatal("public Documents consumer could not observe live store")
-	}
-	id := store.PortalID()
-	if err := store.Close(); err != nil {
-		t.Fatal("public Documents consumer close failed")
-	}
-	if err := app.Cleanup(); err != nil {
-		t.Fatal("Documents app disposal failed")
-	}
-	reopened, err := documents.Open(t.Context(), cfg, "portal")
-	if err != nil {
-		t.Fatal("Documents store could not reopen after app disposal")
-	}
-	t.Cleanup(func() {
-		if err := reopened.Close(); err != nil {
-			t.Error("reopened Documents store close failed")
-		}
-	})
-	if reopened.PortalID() != id {
-		t.Fatal("app disposal changed durable Documents identity")
 	}
 }

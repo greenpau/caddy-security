@@ -22,7 +22,7 @@ import (
 )
 
 func TestOAuthLoginStoreConfig(t *testing.T) {
-	base := plugin.OAuthLoginStoreConfig{Name: "pending", Driver: "sqlite", ConfigHash: strings.Repeat("ab", 32)}
+	base := plugin.OAuthLoginStoreConfig{Name: "pending", Driver: "backend", ConfigHash: strings.Repeat("ab", 32)}
 	for _, value := range []string{"pending", "with spaces,comma", "ログイン", "}", strings.Repeat("n", 128)} {
 		cfg := base
 		cfg.Name, cfg.Driver = value, value

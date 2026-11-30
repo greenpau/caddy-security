@@ -28,7 +28,6 @@ import (
 	"github.com/greenpau/go-authcrunch"
 	"github.com/greenpau/go-authcrunch/pkg/credentials"
 	"github.com/greenpau/go-authcrunch/pkg/messaging"
-	messagingsqlite "github.com/greenpau/go-authcrunch/plugins/messaging/sqlite"
 
 	"github.com/greenpau/caddy-security/pkg/plugin"
 )
@@ -81,7 +80,7 @@ func (app *App) prepareMessagingProviders(ctx caddy.Context, config *authcrunch.
 		}
 		seen[name] = true
 		binding := preparedMessagingProvider{name: name, module: module}
-		if delivery, ok := module.(plugin.MessagingDeliveryMetadata); ok && isCompanionModule(module, "security.messaging.sqlite") && delivery.DeliveryProviderName() != "" {
+		if delivery, ok := module.(plugin.MessagingDeliveryFactory); ok && delivery.DeliveryProviderName() != "" {
 			provider := providers.ExtractEmailProvider(delivery.DeliveryProviderName())
 			if provider == nil {
 				return fmt.Errorf("messaging provider %d delivery must select an email provider", i)
@@ -113,9 +112,9 @@ func (app *App) prepareMessagingProviders(ctx caddy.Context, config *authcrunch.
 	return nil
 }
 
-func (app *App) attachMessagingProviders(ctx context.Context, config *authcrunch.Config) ([]io.Closer, []*sqliteMessagingWorker, error) {
+func (app *App) attachMessagingProviders(ctx context.Context, config *authcrunch.Config) ([]io.Closer, []*messagingWorker, error) {
 	var closers []io.Closer
-	var workers []*sqliteMessagingWorker
+	var workers []*messagingWorker
 	for i, binding := range app.messagingProviders {
 		provider, err := binding.module.NewMessagingProvider(ctx)
 		if closer, ok := provider.(io.Closer); ok {
@@ -125,11 +124,11 @@ func (app *App) attachMessagingProviders(ctx context.Context, config *authcrunch
 			return closers, nil, fmt.Errorf("messaging provider %d construction failed", i)
 		}
 		if binding.delivery != nil {
-			queue, ok := provider.(*messagingsqlite.Outbox)
-			if !ok || queue == nil {
-				return closers, nil, fmt.Errorf("messaging provider %d has no SQLite delivery queue", i)
+			queue, err := binding.module.(plugin.MessagingDeliveryFactory).NewMessagingDelivery(provider)
+			if err != nil || queue == nil {
+				return closers, nil, fmt.Errorf("messaging provider %d has no delivery queue", i)
 			}
-			workers = append(workers, &sqliteMessagingWorker{queue: queue, send: binding.delivery.SendContext, credentials: binding.credentials, logger: app.logger})
+			workers = append(workers, &messagingWorker{queue: queue, send: binding.delivery.SendContext, credentials: binding.credentials, logger: app.logger})
 		}
 	}
 	if len(app.messagingProviders) != 0 {

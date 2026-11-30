@@ -28,21 +28,47 @@ import (
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig"
+	"github.com/greenpau/caddy-security/pkg/plugin"
 	"github.com/greenpau/go-authcrunch"
 	"github.com/greenpau/go-authcrunch/pkg/credentials"
 	"github.com/greenpau/go-authcrunch/pkg/messaging"
 	"github.com/greenpau/go-authcrunch/pkg/state"
-	messagingsqlite "github.com/greenpau/go-authcrunch/plugins/messaging/sqlite"
 )
 
-// Keep actual queue operations underneath the probe. This generic companion
-// deliberately embeds the SQLite factory without opting into its host worker.
+// The fixture observes host ownership around an in-memory outbox.
 type appMessagingTestModule struct {
-	SQLiteMessagingProvider
+	Name    string `json:"name"`
+	Path    string `json:"path"`
 	Label   string `json:"label"`
 	Failure string `json:"failure,omitempty"`
-	probe   *claimsTestState
+	probe   *appMessagingProbe
 	backend *appMessagingTestBackend
+}
+
+type appMessagingProbe struct {
+	claimsTestState
+	mu      sync.Mutex
+	pending []messaging.SendInput
+}
+
+var appMessagingProbes sync.Map
+
+type appMessagingDeliveryModule struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Delivery string `json:"delivery"`
+}
+
+func (appMessagingDeliveryModule) CaddyModule() caddy.ModuleInfo {
+	return caddy.ModuleInfo{ID: "security.messaging.delivery_test", New: func() caddy.Module { return new(appMessagingDeliveryModule) }}
+}
+func (m *appMessagingDeliveryModule) MessagingProviderName() (string, error) { return m.Name, nil }
+func (m *appMessagingDeliveryModule) DeliveryProviderName() string           { return m.Delivery }
+func (*appMessagingDeliveryModule) NewMessagingProvider(context.Context) (messaging.Provider, error) {
+	panic("fixture must remain deferred")
+}
+func (*appMessagingDeliveryModule) NewMessagingDelivery(messaging.Provider) (plugin.MessagingDeliveryQueue, error) {
+	panic("fixture must remain deferred")
 }
 
 func (appMessagingTestModule) CaddyModule() caddy.ModuleInfo {
@@ -50,11 +76,11 @@ func (appMessagingTestModule) CaddyModule() caddy.ModuleInfo {
 }
 
 func (m *appMessagingTestModule) Provision(caddy.Context) error {
-	value, ok := claimsTestStates.Load(m.Label)
+	value, ok := appMessagingProbes.Load(m.Label)
 	if !ok {
 		return fmt.Errorf("messaging probe not found")
 	}
-	m.probe = value.(*claimsTestState)
+	m.probe = value.(*appMessagingProbe)
 	return nil
 }
 
@@ -72,7 +98,7 @@ func (m *appMessagingTestModule) MessagingProviderName() (string, error) {
 	case "name_invalid":
 		return " invalid ", nil
 	}
-	return m.SQLiteMessagingProvider.MessagingProviderName()
+	return m.Name, nil
 }
 
 func (m *appMessagingTestModule) NewMessagingProvider(ctx context.Context) (messaging.Provider, error) {
@@ -85,11 +111,7 @@ func (m *appMessagingTestModule) NewMessagingProvider(ctx context.Context) (mess
 	case "typed_nil_unsafe":
 		return (*appMessagingNilUnsafeBackend)(nil), nil
 	}
-	provider, err := m.SQLiteMessagingProvider.NewMessagingProvider(ctx)
-	if err != nil {
-		return nil, err
-	}
-	m.backend = &appMessagingTestBackend{Outbox: provider.(*messagingsqlite.Outbox), probe: m.probe, failure: m.Failure}
+	m.backend = &appMessagingTestBackend{name: m.Name, probe: m.probe, failure: m.Failure}
 	if m.Failure == "construct" {
 		return m.backend, fmt.Errorf("private-sentinel")
 	}
@@ -97,8 +119,9 @@ func (m *appMessagingTestModule) NewMessagingProvider(ctx context.Context) (mess
 }
 
 type appMessagingTestBackend struct {
-	*messagingsqlite.Outbox
-	probe       *claimsTestState
+	name        string
+	closed      bool
+	probe       *appMessagingProbe
 	failure     string
 	validations int
 }
@@ -113,22 +136,45 @@ func (b *appMessagingTestBackend) Validate() error {
 			panic("private-sentinel")
 		}
 	}
-	return b.Outbox.Validate()
+	return nil
 }
 
 func (b *appMessagingTestBackend) Kind() string {
 	if b.failure == "reserved_kind" {
 		return "email"
 	}
-	return b.Outbox.Kind()
+	return "fixture"
 }
 
+func (b *appMessagingTestBackend) AsMap() map[string]any { return map[string]any{"name": b.name} }
 func (b *appMessagingTestBackend) Send(input *messaging.SendInput) error {
-	if err := b.Outbox.Send(input); err != nil {
-		return err
+	b.probe.mu.Lock()
+	defer b.probe.mu.Unlock()
+	if b.closed {
+		return fmt.Errorf("outbox is closed")
 	}
+	copy := *input
+	copy.Recipients = slices.Clone(input.Recipients)
+	b.probe.pending = append(b.probe.pending, copy)
 	b.probe.lookups.Add(1)
 	return nil
+}
+
+func (b *appMessagingTestBackend) ClaimDelivery(ctx context.Context) (*plugin.MessagingDelivery, error) {
+	b.probe.mu.Lock()
+	defer b.probe.mu.Unlock()
+	if b.closed {
+		return nil, fmt.Errorf("outbox is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(b.probe.pending) == 0 {
+		return nil, nil
+	}
+	item := b.probe.pending[0]
+	b.probe.pending = b.probe.pending[1:]
+	return &plugin.MessagingDelivery{Recipients: item.Recipients, Acknowledge: func(context.Context) error { return nil }}, nil
 }
 
 func (b *appMessagingTestBackend) Close() error {
@@ -139,19 +185,19 @@ func (b *appMessagingTestBackend) Close() error {
 	if b.probe.onClose != nil {
 		b.probe.onClose()
 	}
-	err := b.Outbox.Close()
+	b.probe.mu.Lock()
+	b.closed = true
+	b.probe.mu.Unlock()
 	switch b.failure {
 	case "close":
 		return fmt.Errorf("private-sentinel")
 	case "close_panic":
 		panic("private-sentinel")
 	}
-	return err
+	return nil
 }
 
-type appMessagingNilUnsafeBackend struct{ *messagingsqlite.Outbox }
-
-func (b *appMessagingNilUnsafeBackend) Close() error { return b.Outbox.Close() }
+type appMessagingNilUnsafeBackend struct{ *appMessagingTestBackend }
 
 type appMessagingWrongModule struct{}
 
@@ -162,6 +208,7 @@ func (appMessagingWrongModule) CaddyModule() caddy.ModuleInfo {
 func init() {
 	caddy.RegisterModule(appMessagingTestModule{})
 	caddy.RegisterModule(appMessagingWrongModule{})
+	caddy.RegisterModule(appMessagingDeliveryModule{})
 }
 
 func appMessagingTestConfig() *authcrunch.Config {
@@ -172,17 +219,13 @@ func appMessagingTestConfig() *authcrunch.Config {
 
 func appMessagingTestBinding(t *testing.T, name, failure string) (json.RawMessage, *claimsTestState, string) {
 	t.Helper()
-	config := sqliteMessagingTestConfig(t)
-	config.Name = name
-	// A generic module may use this same field for an independently owned
-	// transport. The host must not infer SQLite worker capabilities by embedding.
-	config.Delivery = "generic-module-owned"
-	probe := new(claimsTestState)
-	label := t.Name() + config.Path
-	claimsTestStates.Store(label, probe)
-	t.Cleanup(func() { claimsTestStates.Delete(label) })
-	module := &appMessagingTestModule{SQLiteMessagingProvider: *config, Label: label, Failure: failure}
-	return caddyconfig.JSONModuleObject(module, "driver", "test", nil), probe, config.Path
+	path := filepath.Join(t.TempDir(), "outbox")
+	probe := new(appMessagingProbe)
+	label := t.Name() + path
+	appMessagingProbes.Store(label, probe)
+	t.Cleanup(func() { appMessagingProbes.Delete(label) })
+	module := &appMessagingTestModule{Name: name, Path: path, Label: label, Failure: failure}
+	return caddyconfig.JSONModuleObject(module, "driver", "test", nil), &probe.claimsTestState, path
 }
 
 func appMessagingTestEmail() *messaging.EmailProvider {
@@ -228,7 +271,7 @@ func TestAppMessagingBindingsRejectBeforeStorage(t *testing.T) {
 			case "wrong_interface":
 				app.MessagingProviderConfigs[0] = json.RawMessage(`{"driver":"test_wrong"}`)
 			case "unknown_field":
-				app.MessagingProviderConfigs[0] = json.RawMessage(`{"driver":"sqlite","credentials":"private-sentinel"}`)
+				app.MessagingProviderConfigs[0] = json.RawMessage(`{"driver":"test","credentials":"private-sentinel"}`)
 			}
 			before, _ := json.Marshal(app)
 			_, err := credentialTestApp(t, app)
@@ -249,7 +292,7 @@ func TestAppMessagingBindingsRejectBeforeStorage(t *testing.T) {
 func TestAppMessagingDeliveryBindings(t *testing.T) {
 	for _, kind := range []string{"native", "raw_resolved", "passwordless", "missing", "file", "queue", "missing_credentials", "duplicate_credentials", "invalid_credentials"} {
 		t.Run(kind, func(t *testing.T) {
-			module := sqliteMessagingTestConfig(t)
+			module := &appMessagingDeliveryModule{Name: "notifications", Path: filepath.Join(t.TempDir(), "outbox")}
 			module.Delivery = "smtp-local"
 			provider := appMessagingTestEmail()
 			provider.Passwordless, provider.Credentials = false, "smtp-creds"
@@ -283,7 +326,7 @@ func TestAppMessagingDeliveryBindings(t *testing.T) {
 			case "invalid_credentials":
 				cred.Username = ""
 			}
-			app.MessagingProviderConfigs = []json.RawMessage{caddyconfig.JSONModuleObject(module, "driver", "sqlite", nil)}
+			app.MessagingProviderConfigs = []json.RawMessage{caddyconfig.JSONModuleObject(module, "driver", "delivery_test", nil)}
 			before, _ := json.Marshal(app)
 			_, err := credentialTestApp(t, app)
 			if (err == nil) != valid {
@@ -383,7 +426,7 @@ func TestAppMessagingSnapshotsAndDrain(t *testing.T) {
 	if err := app.Cleanup(); err != nil || probe.closed.Load() != 1 {
 		t.Fatal("queue was not closed exactly once", err)
 	}
-	if _, err := backend.Claim(t.Context()); !errors.Is(err, messagingsqlite.ErrUnavailable) {
+	if _, err := backend.ClaimDelivery(t.Context()); err == nil {
 		t.Fatal("disposed queue remained available", err)
 	}
 	var restored App
@@ -398,15 +441,15 @@ func TestAppMessagingSnapshotsAndDrain(t *testing.T) {
 		t.Fatal("JSON restoration reused the retired backend")
 	}
 	for range 2 {
-		message, err := worker.Claim(t.Context())
+		message, err := worker.ClaimDelivery(t.Context())
 		if err != nil || !slices.Equal(message.Recipients, []string{"alice@example.test"}) {
 			t.Fatal("producer drain lost a durably accepted notification", err)
 		}
-		if err := worker.Acknowledge(t.Context(), message.ID, message.Lease); err != nil {
+		if err := message.Acknowledge(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := worker.Claim(t.Context()); !errors.Is(err, messagingsqlite.ErrEmpty) {
+	if message, err := worker.ClaimDelivery(t.Context()); err != nil || message != nil {
 		t.Fatal("restoration replayed an acknowledged notification", err)
 	}
 }

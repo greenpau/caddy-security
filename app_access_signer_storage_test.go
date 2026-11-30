@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -114,7 +115,7 @@ func TestAccessKeyStorageInventorySources(t *testing.T) {
 				}
 				var paths []string
 				for _, entry := range files {
-					if !entry.keyRead || entry.sqlite || entry.path != entry.openingPath {
+					if !entry.keyRead || entry.managed || entry.path != entry.openingPath {
 						t.Fatal("key-read inventory lost source semantics")
 					}
 					paths = append(paths, entry.path)
@@ -139,7 +140,7 @@ func TestAccessKeyStorageInventorySources(t *testing.T) {
 }
 
 func TestAccessKeyStorageAliases(t *testing.T) {
-	for _, kind := range []string{"same", "hardlink", "symlink", "ancestor", "case", "journal", "wal", "shm", "sidecar_hardlink", "distinct", "keys_only", "non_sqlite"} {
+	for _, kind := range []string{"same", "hardlink", "symlink", "ancestor", "case", "journal", "wal", "shm", "sidecar_hardlink", "distinct", "keys_only", "unmanaged"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			db := filepath.Join(dir, "database.pem")
@@ -163,7 +164,7 @@ func TestAccessKeyStorageAliases(t *testing.T) {
 				}
 			}
 			switch kind {
-			case "same", "keys_only", "non_sqlite":
+			case "same", "keys_only", "unmanaged":
 				key = db
 			case "hardlink", "symlink":
 				write(db)
@@ -181,14 +182,14 @@ func TestAccessKeyStorageAliases(t *testing.T) {
 				link(db+"-wal", key, false)
 			}
 			first := identityProviderStorageFile{path: key, keyRead: true}
-			second := identityProviderStorageFile{path: db, sqlite: true}
+			second := identityProviderStorageFile{path: db, managed: true, sidecars: testStorageSidecars}
 			switch kind {
 			case "keys_only":
-				second.keyRead, second.sqlite = true, false
-			case "non_sqlite":
-				second.sqlite = false
+				second.keyRead, second.managed = true, false
+			case "unmanaged":
+				second.managed = false
 			}
-			allowed := kind == "distinct" || kind == "keys_only" || kind == "non_sqlite"
+			allowed := kind == "distinct" || kind == "keys_only" || kind == "unmanaged"
 			for range 2 {
 				candidate, active := appStorageInventory{files: []identityProviderStorageFile{first}}, appStorageInventory{files: []identityProviderStorageFile{second}}
 				for _, err := range []error{validateDocumentsStorageInventory(appStorageInventory{files: []identityProviderStorageFile{first, second}}), validateDocumentsStorageTransition(candidate, active)} {
@@ -211,24 +212,25 @@ func TestAccessKeyStorageBundledCategories(t *testing.T) {
 			config := &authcrunch.Config{}
 			switch category {
 			case "identity":
-				app.identityStores = []preparedIdentityStore{{module: &SQLiteIdentityStore{Path: path}}}
+				app.identityStores = []preparedIdentityStore{{module: &fileStorageFixture{Path: path}}}
 			case "ticket":
-				app.identityProviders = []preparedIdentityProvider{{module: &SQLiteTicketIdentityProvider{Path: path}}}
+				app.identityProviders = []preparedIdentityProvider{{module: &fileStorageFixture{Path: path}}}
 			case "messaging":
-				app.messagingProviders = []preparedMessagingProvider{{module: &SQLiteMessagingProvider{Path: path}}}
+				app.messagingProviders = []preparedMessagingProvider{{module: &fileStorageFixture{Path: path}}}
 			case "registration":
-				app.registrationWorkflows = []preparedRegistrationWorkflow{{module: &SQLiteRegistrationWorkflow{Path: path}}}
+				app.registrationWorkflows = []preparedRegistrationWorkflow{{module: &fileStorageFixture{Path: path}}}
 			case "credential":
-				app.credentialAuthenticators = []preparedCredentialAuthenticator{{module: &SQLiteCredentialAuthenticator{Path: path}}}
+				app.credentialAuthenticators = []preparedCredentialAuthenticator{{module: &fileStorageFixture{Path: path}}}
 			case "secret":
-				app.secretsManagers = []SecretsManager{&SQLiteSecretsManager{Path: path}}
+				app.secretsManagers = []SecretsManager{&fileStorageFixture{Path: path}}
 			case "oauth":
 				app.oauthLoginStores = []preparedOAuthLoginStore{oauthStorageTestBinding(t, "shared", path, 0)}
 			case "documents":
+				app.documentsFiles = map[string]identityProviderStorageFile{path: documentsStorageTestFile(path)}
 				config.AuthenticationPortals = []*authn.PortalConfig{documentsStorageTestPortal(path)}
 			}
-			if err := app.prepareStorageInventory(config); err == nil || !strings.Contains(err.Error(), "distinct SQLite") || strings.Contains(err.Error(), dir) {
-				t.Fatal("bundled SQLite/key alias escaped preflight", err)
+			if err := app.prepareStorageInventory(config); err == nil || !strings.Contains(err.Error(), "distinct plugin file") || strings.Contains(err.Error(), dir) {
+				t.Fatal("plugin file/key alias escaped preflight", err)
 			}
 			entries, err := os.ReadDir(dir)
 			if err != nil || len(entries) != 0 {
@@ -279,7 +281,7 @@ func TestAccessKeyStorageDeferredAdmission(t *testing.T) {
 			counter := binding.config
 			counter.Name = "counter"
 			app := &App{accessSigners: []preparedAccessSigner{{config: counter, factory: &accessKeyReadCounterFactory{config: counter, calls: &calls}}, binding},
-				identityStores: []preparedIdentityStore{{module: &SQLiteIdentityStore{Path: database}}}}
+				identityStores: []preparedIdentityStore{{module: &fileStorageFixture{Path: database}}}}
 			config := &authcrunch.Config{}
 			switch change {
 			case "public_ancestor":
@@ -316,10 +318,10 @@ func TestAccessKeyStorageDeferredAdmission(t *testing.T) {
 			}
 			app.runtimeConfig = config
 			err := app.Start()
-			if err == nil || !strings.Contains(err.Error(), "distinct SQLite") || strings.Contains(err.Error(), dir) {
+			if err == nil || !strings.Contains(err.Error(), "distinct plugin file") || strings.Contains(err.Error(), dir) {
 				t.Fatal("deferred key reader was not rejected by metadata preflight", err)
 			}
-			if calls.Load() != 0 || app.server != nil || !slices.Equal(before, app.storageInventory.files) {
+			if calls.Load() != 0 || app.server != nil || !reflect.DeepEqual(before, app.storageInventory.files) {
 				t.Fatal("rejected preflight invoked a constructor or published ownership")
 			}
 		})
@@ -348,7 +350,7 @@ func TestAccessKeyStorageRetainsActivePhysicalPath(t *testing.T) {
 	if err := os.Symlink(replacement, alias); err != nil {
 		t.Fatal(err)
 	}
-	candidate := appStorageInventory{files: []identityProviderStorageFile{{path: filepath.Join(owned, "private.pem"), sqlite: true}}}
+	candidate := appStorageInventory{files: []identityProviderStorageFile{{path: filepath.Join(owned, "private.pem"), managed: true, sidecars: testStorageSidecars}}}
 	if validateDocumentsStorageTransition(candidate, *app.storageInventory) == nil {
 		t.Fatal("active key reader lost its physical ownership before drain")
 	}

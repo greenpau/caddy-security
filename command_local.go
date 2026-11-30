@@ -29,12 +29,13 @@ import (
 )
 
 func securityCommandGroup(parent *cobra.Command, name, short string) *cobra.Command {
-	cmd := &cobra.Command{Use: name, Short: short, Args: cobra.ArbitraryArgs, RunE: cmdSecurityGroup}
+	cmd := &cobra.Command{Use: name, Short: short, Args: cobra.ArbitraryArgs, RunE: RunSecurityCommandGroup}
 	parent.AddCommand(cmd)
 	return cmd
 }
 
-func securityNoArgs(cmd *cobra.Command, args []string) error {
+// RequireNoSecurityArgs rejects positional values without disclosing them.
+func RequireNoSecurityArgs(cmd *cobra.Command, args []string) error {
 	if len(args) != 0 {
 		return fmt.Errorf("%s accepts named flags only; use --help", cmd.CommandPath())
 	}
@@ -64,7 +65,7 @@ func addSecurityLocalCommands(parent *cobra.Command) {
 		{update, "user", "update", "Change account status, reset a password, or update roles and challenges"},
 		{del, "user", "delete", "Delete the selected local user"},
 	} {
-		cmd := &cobra.Command{Use: action.name, Short: action.short, Args: securityNoArgs}
+		cmd := &cobra.Command{Use: action.name, Short: action.short, Args: RequireNoSecurityArgs}
 		cmd.Long = action.short + ".\n\nUse --config for client YAML, separate from the server Caddyfile. The config realm identifies the administrator; --realm selects the database to manage. Success prints JSON. User creation and password reset print a new password: protect stdout. Requests are never automatically retried. Use connect to replace expired credentials."
 		cmd.RunE = func(cmd *cobra.Command, _ []string) error { return runSecurityLocal(cmd, action.operation) }
 		flags := cmd.Flags()

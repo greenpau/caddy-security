@@ -66,7 +66,7 @@ func TestCaddyfileOAuthLoginStoreRuntimeResolution(t *testing.T) {
 				app.OAuthProviderDirectives = nil
 			}
 			path := filepath.Join(t.TempDir(), "missing", "{env.OAUTH_LOGIN_SECOND_PASS}", "logins.db")
-			module, _ := json.Marshal(map[string]any{"driver": "sqlite", "name": name, "path": path})
+			module, _ := json.Marshal(map[string]any{"driver": "external", "name": name, "path": path})
 			app.OAuthLoginStoreConfigs = []json.RawMessage{module}
 			before, _ := json.Marshal(app)
 			runtime := oauthLoginStoreResolutionClone(t, app)
@@ -120,7 +120,7 @@ func TestCaddyfileOAuthLoginStoreRejectsResolvedSelection(t *testing.T) {
 }
 
 func TestCaddyfileOAuthLoginStoreResolvedFixture(t *testing.T) {
-	const prefix = "testdata/caddyfile_adapt/testcase_oauth_login_storage"
+	const prefix = "testdata/caddyfile_adapt/testcase_oauth_login_storage_selection"
 	for _, entry := range parseTestEnvVars(prefix + ".env") {
 		t.Setenv(entry.key, entry.value)
 	}

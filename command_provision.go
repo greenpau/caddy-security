@@ -53,7 +53,7 @@ func addSecurityProvisioningCommands(parent *cobra.Command) {
 	for _, group := range []*cobra.Command{parent, oauth, oauthInit, oauthProvisioning, oauthCreate, oauthRotate, oidc, oidcCreate, oidcSigning} {
 		// Bypass Cobra's legacy root argument error, which echoes user input.
 		group.Args = cobra.ArbitraryArgs
-		group.RunE = cmdSecurityGroup
+		group.RunE = RunSecurityCommandGroup
 	}
 
 	for _, action := range []struct {

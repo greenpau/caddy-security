@@ -26,9 +26,9 @@ import (
 	"unicode/utf8"
 )
 
-// Reuse the private registration store's no-symlink, ownership and file checks.
-// The returned root bounds reads/publication; callers close it after use.
-func privateProvisioningRoot(ctx context.Context, filename string) (*os.Root, string, error) {
+// OpenPrivateProvisioningRoot checks the private file's parent and returns
+// its basename and an owning root. Callers close the root after use.
+func OpenPrivateProvisioningRoot(ctx context.Context, filename string) (*os.Root, string, error) {
 	if runtime.GOOS == "windows" {
 		return nil, "", fmt.Errorf("private provisioning requires a local POSIX filesystem")
 	}
@@ -49,8 +49,9 @@ func privateProvisioningRoot(ctx context.Context, filename string) (*os.Root, st
 	return root, filepath.Base(absolute), nil
 }
 
-func readPrivateProvisioningFile(ctx context.Context, filename string) ([]byte, error) {
-	root, name, err := privateProvisioningRoot(ctx, filename)
+// ReadPrivateProvisioningFile reads bounded, owner-only local command input.
+func ReadPrivateProvisioningFile(ctx context.Context, filename string) ([]byte, error) {
+	root, name, err := OpenPrivateProvisioningRoot(ctx, filename)
 	if err != nil {
 		return nil, err
 	}
@@ -62,10 +63,19 @@ func readPrivateProvisioningFile(ctx context.Context, filename string) ([]byte, 
 	return data, nil
 }
 
-// Decode trusted command input separately from Caddy's generic JSON tree.
+// PublishPrivateProvisioningFile atomically publishes an owner-only file
+// beneath a root returned by OpenPrivateProvisioningRoot. It never overwrites.
+func PublishPrivateProvisioningFile(ctx context.Context, root *os.Root, name string, write func(*os.File) error) error {
+	if root == nil || name == "" || name == "." || name == ".." || filepath.Base(name) != name || filepath.IsAbs(name) || write == nil {
+		return fmt.Errorf("invalid private provisioning output")
+	}
+	return (&oauthRegistrationStore{root: root}).publish(ctx, name, write)
+}
+
+// ParsePrivateProvisioningJSON decodes trusted command input.
 // Preserve exact numbers and reject duplicate keys, invalid UTF-8/surrogates,
 // extra documents and oversized/deep graphs before any storage mutation.
-func parsePrivateProvisioningJSON(data []byte) (map[string]any, error) {
+func ParsePrivateProvisioningJSON(data []byte) (map[string]any, error) {
 	invalid := func() (map[string]any, error) { return nil, fmt.Errorf("invalid private provisioning JSON") }
 	if len(data) > 128<<10 || !utf8.Valid(data) || !registrationJSONUnicodeValid(data) {
 		return invalid()

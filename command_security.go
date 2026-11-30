@@ -17,16 +17,35 @@ package security
 import (
 	"fmt"
 	"runtime/debug"
+	"slices"
+	"sync"
 
 	caddycmd "github.com/caddyserver/caddy/v2/cmd"
 	"github.com/spf13/cobra"
 )
 
+var securityCommandHooks struct {
+	sync.Mutex
+	install []func(*cobra.Command)
+}
+
+// RegisterSecurityCommands adds command groups supplied by an optional
+// companion. Register once during package initialization. The callback is
+// invoked for each fresh CLI root and must construct fresh command objects.
+func RegisterSecurityCommands(install func(*cobra.Command)) {
+	if install == nil {
+		panic("security command installer is nil")
+	}
+	securityCommandHooks.Lock()
+	defer securityCommandHooks.Unlock()
+	securityCommandHooks.install = append(securityCommandHooks.install, install)
+}
+
 func init() {
 	caddycmd.RegisterCommand(caddycmd.Command{
 		Name:  "security",
-		Short: "Inspect the security version and manage users, credentials, secrets, and provider signing keys",
-		Long:  "Security administration commands. Use version to print the linked go-authcrunch version. Use local to manage local user stores through a portal or generate password hashes and API keys offline. Use oauth to initialize private provisioning storage, create applications, or rotate client secrets. Use oidc to create provider signing keys. Use secrets to provision private SQLite secret records. Use api-key to issue and revoke realm-bound SQLite API keys. Use identity to provision and manage SQLite password identities offline. Run security <group> --help to explore its commands.",
+		Short: "Inspect the security version and manage users, credentials, and provider signing keys",
+		Long:  "Security administration commands. Use version to print the linked go-authcrunch version. Use local to manage local user stores through a portal or generate offline credentials. Use oauth to initialize private provisioning storage, create applications, or rotate client secrets. Use oidc to create provider signing keys. Run security <group> --help to explore its commands. Optional companions may add command groups.",
 		CobraFunc: func(cmd *cobra.Command) {
 			// Cobra parses flags before running our handlers. Its default errors
 			// include raw values and unknown flag names, which may contain secrets.
@@ -36,13 +55,16 @@ func init() {
 			})
 			addSecurityProvisioningCommands(cmd)
 			addSecurityLocalCommands(cmd)
-			addSecuritySecretsCommands(cmd)
-			addSecurityAPIKeyCommands(cmd)
-			addSecurityIdentityCommands(cmd)
+			securityCommandHooks.Lock()
+			installers := slices.Clone(securityCommandHooks.install)
+			securityCommandHooks.Unlock()
+			for _, install := range installers {
+				install(cmd)
+			}
 			cmd.AddCommand(&cobra.Command{
 				Use: "version", Short: "Print the linked go-authcrunch version",
 				Long: "Print the go-authcrunch module version embedded in this binary, including any module replacement. No configuration or running server is required.",
-				Args: securityNoArgs,
+				Args: RequireNoSecurityArgs,
 				RunE: func(cmd *cobra.Command, _ []string) error {
 					info, _ := debug.ReadBuildInfo()
 					_, err := fmt.Fprintln(cmd.OutOrStdout(), securityAuthcrunchVersion(info))
@@ -79,9 +101,9 @@ func securityAuthcrunchVersion(info *debug.BuildInfo) string {
 	return "go-authcrunch unknown"
 }
 
-// Cobra otherwise shows help successfully for unknown arguments on groups that
-// have no handler. Reject those arguments without echoing possible credentials.
-func cmdSecurityGroup(cmd *cobra.Command, args []string) error {
+// RunSecurityCommandGroup displays help and rejects unknown subcommands
+// without echoing possible credentials.
+func RunSecurityCommandGroup(cmd *cobra.Command, args []string) error {
 	if len(args) != 0 {
 		return fmt.Errorf("%s requires a supported subcommand; use --help", cmd.CommandPath())
 	}

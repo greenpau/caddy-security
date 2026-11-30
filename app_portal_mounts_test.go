@@ -260,7 +260,20 @@ func TestPortalMountFeatureBindings(t *testing.T) {
 	}
 }
 
-func TestPortalMountBundledProviderBindings(t *testing.T) {
+type registrationMountFixture struct {
+	RegistrationWorkflowBackendModule
+	Name     string
+	BasePath string
+}
+
+func (f *registrationMountFixture) PortalBasePath() (string, error) {
+	if f.BasePath == "" {
+		return "/auth", nil
+	}
+	return f.BasePath, nil
+}
+
+func TestPortalMountExternalPluginBindings(t *testing.T) {
 	for _, feature := range []string{"ticket provider", "registration workflow"} {
 		t.Run(feature, func(t *testing.T) {
 			portal := &authn.PortalConfig{Name: "myportal"}
@@ -269,16 +282,14 @@ func TestPortalMountBundledProviderBindings(t *testing.T) {
 			var mutate func()
 			var selectFeature func()
 			if feature == "ticket provider" {
-				module := sqliteTicketTestConfig(t)
-				storage = module.Path
-				module.BasePath = "" // Public defaults must be used without mutating the module.
+				module := &externalProviderFixture{Name: "tickets"}
+				storage = filepath.Join(t.TempDir(), "ticket-store") // Public defaults must be used without mutating the module.
 				app.identityProviders = []preparedIdentityProvider{{config: idp.ExternalIdentityProviderConfig{Name: module.Name}, module: module}}
 				selectFeature = func() { portal.IdentityProviders = []string{module.Name} }
 				mutate = func() { module.BasePath = "/changed" }
 			} else {
-				module := sqliteRegistrationTestConfig(t)
-				storage = module.Path
-				module.BasePath = ""
+				module := &registrationMountFixture{Name: "signup"}
+				storage = filepath.Join(t.TempDir(), "signup-store")
 				app.registrationWorkflows = []preparedRegistrationWorkflow{{config: registry.ExternalUserRegistryConfig{Name: module.Name}, module: module}}
 				selectFeature = func() { portal.UserRegistries = []string{module.Name} }
 				mutate = func() { module.BasePath = "/changed" }
@@ -326,7 +337,7 @@ func TestPortalMountDocumentsBindings(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "absent", "documents.db")
 			portal := &authn.PortalConfig{Name: "portal", API: &authn.APIConfig{DocumentsEnabled: tc.enabled}}
 			if tc.storage {
-				portal.Documents = &documents.Config{Database: path, PublicOrigin: "https://portal.example.test", BasePath: tc.base, Realms: []string{"local"}}
+				portal.Documents = &documents.Config{Store: path, PublicOrigin: "https://portal.example.test", BasePath: tc.base, Realms: []string{"local"}}
 				if tc.enabled {
 					if err := portal.Documents.Validate(); err != nil {
 						t.Fatal(err)

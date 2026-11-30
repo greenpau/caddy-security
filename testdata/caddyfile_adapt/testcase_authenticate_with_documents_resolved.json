@@ -40,7 +40,7 @@
 				"documents_enabled": true
 			},
 			"documents": {
-				"database": "/private/caddy documents/literal.db",
+				"store": "vault",
 				"public_origin": "https://localhost:8443",
 				"base_path": "/tenant/auth",
 				"realms": [
@@ -95,7 +95,7 @@
 				"documents_enabled": true
 			},
 			"documents": {
-				"database": "/private/caddy documents/deferred.db",
+				"store": "vault-deferred",
 				"public_origin": "https://localhost:8443",
 				"base_path": "/",
 				"realms": [
@@ -149,7 +149,7 @@
 				"profile_enabled": true
 			},
 			"documents": {
-				"database": "relative-unused"
+				"store": "vault"
 			}
 		},
 		{
@@ -190,7 +190,7 @@
 				"profile_enabled": true
 			},
 			"documents": {
-				"database": "ignored",
+				"store": "vault",
 				"base_path": "unused"
 			}
 		}

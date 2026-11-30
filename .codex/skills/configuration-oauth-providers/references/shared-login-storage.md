@@ -1,8 +1,8 @@
 # Shared pending OAuth login storage
 
 Use this for upstream OAuth login callbacks that may reach another Caddy
-process. SQLite shares one local database; the
-[Consul adapter](consul-login-storage.md) shares pending transactions across hosts
+process. The [SQLite companion](https://github.com/greenpau/caddy-security-sqlite/blob/main/USER_GUIDE.md)
+shares one local database. The [Consul adapter](consul-login-storage.md) shares pending transactions across hosts
 through Caddy's configured `pteich/caddy-tlsconsul` client. The app supplies named public `oauth.LoginStore` handles through
 `ServerOptions.OAuthLoginStores`; providers retain ownership of authentication,
 PKCE, nonce, browser binding, exact callback and destination validation.
@@ -28,7 +28,7 @@ security {
 }
 ```
 
-This is a fragment; configure the provider's actual issuer/discovery trust and
+This fragment uses the SQLite companion. Configure the provider's actual issuer/discovery trust and
 portal routes under the [shared parser contract](shared-parser.md). Header form
 is exactly `oauth login store DRIVER NAME`. Consul has its own optional flat
 block and defaults documented in the linked adapter reference. The SQLite flat block requires
@@ -80,41 +80,14 @@ issuance. Backend errors do not confirm a transaction outcome: do not retry an
 uncertain operation automatically or publish tentative results. Start a fresh
 login when the previous attempt cannot safely complete.
 
-## SQLite deployment boundaries
+## Storage and deployment boundaries
 
-Use a dedicated private absolute database path under an existing private parent
-directory on a local POSIX filesystem. The database holds private nonce, PKCE and
-destination evidence in plaintext; protect it and backups. Timeout defaults to
-1s and accepts 1ms through 30s. Capacity defaults to 10000, accepts 1 through
-100000, and applies to the whole database across all namespaces. All clients of
-one file must agree. Capacity refusal preserves existing pending transactions;
-completion or expiry restores room. Namespaces do not reserve separate quotas.
-
-The same canonical file can be shared by independent clients with matching
-capacity, including old/candidate apps. Distinct hardlink names are rejected
-because their SQLite journal names differ. Known identity, ticket, messaging,
-registration, API-key, secrets, Documents, local-account and dropbox files cannot
-alias this database or its `-journal`, `-wal` or `-shm` sidecars. The database must
-also be outside managed root-state and OAuth-registration directories. These
-checks apply with no ticket/Documents consumer and across candidate/active
-configurations in both directions. Custom companion modules own their storage
-separation contract.
-
-The app retains immutable opening paths and resolved physical ownership. Before
-constructors it re-resolves the opening paths, catching ancestor symlink changes
-that introduce a known collision. It retains an active app's physical inventory
-through drain. Checks use filesystem metadata, not raw database opens. Keep
-storage paths stable while serving; this is not protection against arbitrary
-external filesystem replacement after admission or discovery of unknown files.
-
-This backend distributes only upstream pending-login evidence. Completed portal
-sessions, refresh families, OP sessions and profile caches have separate owners.
-Implicit attached-account IDs remain private to each runtime. Stateless JWT
-authorization on both peers additionally needs compatible signing/verification
-keys and policy. Direct-policy OAuth has an independent local pending map; this
-adapter does not distribute that map. Root-state exclusive ownership and its
-overlapping-reload restriction remain unchanged. SQLite is not multi-host portal
-availability or network-filesystem support.
+Keep a file-backed pending-login namespace separate from other Caddy files,
+reserved sidecars, and state directories. Its adapter owns capacity and private
+payload storage. Follow the [SQLite companion guide](https://github.com/greenpau/caddy-security-sqlite/blob/main/USER_GUIDE.md) for local SQLite,
+or the [Consul adapter](consul-login-storage.md) for shared Caddy storage.
+Completed portal sessions, refresh families, OP sessions and direct-policy
+OAuth use separate owners and lifecycle.
 
 ## Validation owners
 

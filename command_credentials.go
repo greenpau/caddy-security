@@ -77,7 +77,7 @@ func addSecurityCredentialCommands(parent *cobra.Command) {
 	}{
 		{password, "hash", false}, {api, "key", true},
 	} {
-		cmd := &cobra.Command{Use: action.name, Args: securityNoArgs}
+		cmd := &cobra.Command{Use: action.name, Args: RequireNoSecurityArgs}
 		cmd.Flags().Int("cost", 10, "Bcrypt cost (8-31)")
 		if action.api {
 			cmd.Short = "Generate an API key and its Caddyfile hash"
@@ -117,10 +117,11 @@ func securityPasswordHashConfig(cmd *cobra.Command) (*identity.PasswordHashConfi
 	return passwordparser.NewPasswordHashConfigFromDirectives(directives)
 }
 
-// The caller owns terminal state so cancellation restores echo immediately.
+// ReadSecuritySecret reads non-echo terminal input. The caller owns terminal
+// state so cancellation restores echo immediately.
 // A pending terminal read may remain until this CLI process exits; it never owns
 // terminal restoration and therefore cannot put the terminal back in raw mode.
-func readSecuritySecret(ctx context.Context, input io.Reader, output io.Writer, prompt string) (string, error) {
+func ReadSecuritySecret(ctx context.Context, input io.Reader, output io.Writer, prompt string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -207,7 +208,7 @@ func runSecurityCredential(cmd *cobra.Command, api bool) error {
 				defer stop()
 				ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 				defer cancel()
-				return readSecuritySecret(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), "Password: ")
+				return ReadSecuritySecret(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), "Password: ")
 			}()
 			// Release the interrupt handler before hashing, which cannot observe
 			// context cancellation. Ctrl-C must still stop an expensive hash.

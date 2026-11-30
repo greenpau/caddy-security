@@ -210,29 +210,6 @@ func TestIdentityAttachmentRuntimeResolution(t *testing.T) {
 	}
 }
 
-func TestAppIdentityProviderAttachmentDisabledTarget(t *testing.T) {
-	module := sqliteTicketTestConfig(t)
-	input := fmt.Sprintf("{\nsecurity {\nlocal identity store local {\nrealm local\npath :memory:\ndisabled\n}\nidentity provider sqlite application {\nrealm application\npath %q\npublic_origin %s\nissuer_url %s\nattach to local identity store local\n}\nauthentication portal portal {\nenable identity provider application\ncrypto key sign-verify synthetic-lifecycle-signing-secret\n}\n}\n}", module.Path, module.PublicOrigin, module.IssuerURL)
-	raw, _, err := caddyconfig.GetAdapter("caddyfile").Adapt([]byte(input), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc struct {
-		Apps struct {
-			Security App `json:"security"`
-		} `json:"apps"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if len(doc.Apps.Security.Config.IdentityStores) != 0 {
-		t.Fatal("disabled local declaration remained active")
-	}
-	if _, err := credentialTestApp(t, &doc.Apps.Security); err == nil || !strings.Contains(err.Error(), "requires one configured local identity store") {
-		t.Fatal("disabled target reached runtime factory", err)
-	}
-}
-
 func TestIdentityAttachmentRuntimeEmptyBoundary(t *testing.T) {
 	t.Setenv("ATTACHMENT_EMPTY", "")
 	for _, kind := range []string{"saml", "ldap"} {
@@ -264,4 +241,13 @@ func TestIdentityAttachmentRuntimeEmptyBoundary(t *testing.T) {
 			})
 		}
 	}
+}
+
+func mustAttachmentJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

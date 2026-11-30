@@ -7,26 +7,18 @@ description: "Configure SQLite or Consul single-use ticket login issued by a tru
 
 ## Scope and trust boundary
 
-For shared `identity provider consul NAME` tickets, read
-[Consul companions](../configuration-state/references/consul-companions.md).
-The Consul provider preserves the trusted-application/browser-binding protocol;
-its attached account identity still follows the core local-store boundary.
+Ticket providers use one protocol with separate storage adapters. For deployment
+settings, use the [Consul companion](../configuration-state/references/consul-companions.md)
+or the [SQLite companion](https://github.com/greenpau/caddy-security-sqlite/blob/main/USER_GUIDE.md).
 
-
-Use `identity provider sqlite <name>` for login tickets issued by an authenticated,
-authorized application. The application owns its user authentication and chooses
-the verified subject and roles. Caddy owns portal routing, policy and access-token
-signing. This adapter installs no issuer service, anonymous issuance endpoint or
-issuance command. Read [trusted application integration](references/trusted-issuer.md)
-when implementing the application's public Go API consumer.
-
-The global identity dispatcher loads `security.identity_providers.sqlite`.
-Its flat block delegates to the selected AuthCrunch ticket parser. Native JSON
-uses `apps.security.identity_providers` with `driver: sqlite`; the runtime
-provider reports kind `sqlite-ticket` and protocol driver `ticket`. These names
-are distinct. Ordinary OAuth and SAML declarations retain their own parsers.
+The authenticated and authorized application owns user authentication and
+chooses the verified subject and roles. Caddy owns portal routing, policy and
+access-token signing. Use [trusted application integration](references/trusted-issuer.md)
+to implement the authenticated issuer.
 
 ## Configuration and deployment
+
+Use the SQLite companion for this private local-file example.
 
 ```caddyfile
 {
@@ -165,26 +157,16 @@ The cross-device configuration owner retains its protocol acceptance boundary.
 
 ## Storage, replacement and diagnostics
 
-Use an absolute private local POSIX file with existing 0700 parent directories;
-database and sidecars require 0600. Storage is pure Go, unencrypted and unsuitable
-for a shared network filesystem. Ticket files and journal/WAL/shared-memory
-namespaces must be distinct from other database categories. The app checks known
-optional declarations and local/dropbox files before live backend construction,
-including existing inode and parent-path aliases. Native SQLite paths are cleaned
-before alias checks, matching the constructors; local snapshot/dropbox paths keep
-their original traversal semantics. Custom modules own their own
-storage separation. Do not replace filesystem entries beneath a serving runtime.
-
-Compatible provider handles can share one canonical ticket file. Binding values
-separate their records; capacity is 1,024 live requests across that file, with
-expired entries pruned on admission. Different hardlink names cannot share safe
-journal ownership and are rejected. Same-category sharing does not imply remote
-issuance, multi-host availability or durable portal sessions.
+Protect the backend’s declared namespace and keep its configured storage stable
+while it serves. The host checks file-backed ticket metadata against other
+known declarations before live construction, including existing inode and
+parent path aliases. Compatible providers can share a canonical file when
+their metadata permits it. Storage-specific limits and operations are
+documented with the selected adapter.
 
 The app derives descriptors before root validation and opens fresh handles before
 root construction. Runtime bindings are absent from JSON. The root borrows the
-exact instances and never configures or closes them. Only a optional ticket
-module with a nonempty target opts into `IdentityProviderAttachmentStores`:
+exact instances and never configures or closes them. A module with a nonempty target must opt into `plugin.LocalIdentityAttachment`:
 the root captures its fresh unbound attachment, validates the exact enabled
 local declaration before acquisition, then binds the actual root store before
 publication. Other borrowed providers retain caller-prebound or unnamed lazy
@@ -214,21 +196,7 @@ skip rules do not provide this redaction or resolve the separate host logger iss
 
 ## Acceptance
 
-`TestSQLiteTicket*`, `TestAppIdentityProvider*` and `testcase_identity_provider_sqlite`
-cover text/native declarations, implicit and explicit attachments, no-I/O
-validation, exact runtime bindings, storage separation and owned lifecycle.
-Standalone public parser, descriptor, attachment, browser-binding and durable
-ticket cases live in `plugins/identity-providers-sqlite/consumer_test.go`,
-`attachment_test.go` and `binding_test.go`. Root tests retain global dispatch,
-native aliases, route wiring, attachment admission and shared storage ownership.
-`testcase_identity_attachments` adds attached SAML/LDAP/ticket adaptation;
-`TestAppIdentityProviderAttachment*` checks target preflight, deferred snapshots,
-file-backed identity and unchanged third-party ownership. The connected-provider
-and persistence journeys in the [shared reference](../configuration-identity-stores/references/connected-accounts.md)
-qualify the explicit target through actual Caddy.
-`TestCaddySQLiteTicketE2E` must qualify actual TLS Caddy and an authenticated trusted
-issuer, Chrome login, independent JWT verification, binding-cookie scope, malformed
-callbacks, wrong browser/host/credentials, concurrent consumption, replay, restart,
-failed replacement, stronger policy and log redaction. Parser success and upstream
-standalone consumers do not establish host acceptance. Retain real uncertainty
-and expiry/capacity evidence from the selected backend as separate support.
+`TestExternalProviderAttachmentOptIn`, `TestTicketStorageNamespaces` and the
+connected-account journeys cover host attachment and storage admission.
+Run driver-specific TLS and caller tests in the selected companion. The
+[SQLite companion developer guide](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md) gives its complete test commands.

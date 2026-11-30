@@ -39,9 +39,9 @@ import (
 type RegistrationWorkflowBackendModule = plugin.RegistrationWorkflowBackendModule
 
 type preparedRegistrationWorkflow struct {
-	config      registry.ExternalUserRegistryConfig
-	module      RegistrationWorkflowBackendModule
-	sqliteFiles []string
+	config registry.ExternalUserRegistryConfig
+	module RegistrationWorkflowBackendModule
+	files  []identityProviderStorageFile
 }
 
 func (app *App) prepareRegistrationWorkflows(ctx caddy.Context, config *authcrunch.Config) error {
@@ -93,25 +93,23 @@ func (app *App) prepareRegistrationWorkflows(ctx caddy.Context, config *authcrun
 			return fmt.Errorf("registration workflow %d requires a declared messaging provider", i)
 		}
 		binding := preparedRegistrationWorkflow{config: *descriptor, module: module}
-		if isCompanionModule(module, "security.registration_workflows.sqlite") {
-			if !isCompanionModule(store.module, "security.identity_stores.sqlite") || !isCompanionModule(provider.module, "security.messaging.sqlite") {
-				return fmt.Errorf("registration workflow %d requires bundled SQLite identity and messaging modules", i)
+		if validator, ok := module.(plugin.RegistrationWorkflowBindingValidator); ok {
+			if err := validator.ValidateRegistrationBindings(store.module, provider.module); err != nil {
+				return fmt.Errorf("registration workflow %d has incompatible identity or messaging bindings", i)
 			}
-			workflowPath, err := validatedSQLiteModulePath(module)
-			if err != nil {
-				return fmt.Errorf("registration workflow %d configuration is invalid", i)
+		}
+		if _, fileBacked := module.(plugin.FileStorage); fileBacked {
+			for _, member := range []any{module, store.module, provider.module} {
+				if metadata, ok := member.(plugin.FileStorage); ok {
+					file, err := storageFileMetadata(metadata, identityProviderStorageFile{})
+					if err != nil {
+						return fmt.Errorf("registration workflow %d storage metadata is invalid", i)
+					}
+					binding.files = append(binding.files, file)
+				}
 			}
-			accountPath, err := validatedSQLiteModulePath(store.module)
-			if err != nil {
-				return fmt.Errorf("registration workflow %d account configuration is invalid", i)
-			}
-			outboxPath, err := validatedSQLiteModulePath(provider.module)
-			if err != nil {
-				return fmt.Errorf("registration workflow %d outbox configuration is invalid", i)
-			}
-			binding.sqliteFiles = []string{workflowPath, accountPath, outboxPath}
-			if workflowPath == accountPath || workflowPath == outboxPath || accountPath == outboxPath {
-				return fmt.Errorf("registration workflow %d requires distinct pending, identity and messaging files", i)
+			if err := validateRegistrationFiles(i, binding.files); err != nil {
+				return err
 			}
 		}
 		seen[descriptor.Name] = true
@@ -124,23 +122,31 @@ func (app *App) prepareRegistrationWorkflows(ctx caddy.Context, config *authcrun
 }
 
 // validateRegistrationWorkflowFiles performs read-only alias checks at runtime
-// construction, before any database opens. SQLite sharing across app instances
-// remains supported; these files never enter exclusive local identity ownership.
+// construction, before any backend opens.
 func (app *App) validateRegistrationWorkflowFiles() error {
 	for i, binding := range app.registrationWorkflows {
-		var paths []string
-		for _, path := range binding.sqliteFiles {
-			canonical, err := identityFilePath(path)
-			if err != nil {
-				return fmt.Errorf("registration workflow %d storage path is unavailable", i)
-			}
+		if err := validateRegistrationFiles(i, binding.files); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateRegistrationFiles(index int, files []identityProviderStorageFile) error {
+	var paths []string
+	for _, file := range files {
+		namespace, err := storageFileNamespace(file)
+		if err != nil {
+			return fmt.Errorf("registration workflow %d storage path is unavailable", index)
+		}
+		for _, path := range namespace {
 			for _, other := range paths {
-				if sameIdentityFile(canonical, other) {
-					return fmt.Errorf("registration workflow %d requires distinct pending, identity and messaging files", i)
+				if sameIdentityFile(path, other) {
+					return fmt.Errorf("registration workflow %d requires distinct pending, identity and messaging files", index)
 				}
 			}
-			paths = append(paths, canonical)
 		}
+		paths = append(paths, namespace...)
 	}
 	return nil
 }

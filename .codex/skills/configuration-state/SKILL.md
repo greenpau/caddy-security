@@ -139,13 +139,10 @@ changing this contract. Library tests alone do not certify this host.
   sessions remain separate phases. The snapshot-capacity fixture writes tens
   of MiB.
 
-Selected refresh acceptance adds `TestCaddySQLiteRefreshPersistenceE2E` for real
-process continuity, replay/logout, capacity-one generation retirement, loaded
-trust and complete omission/reintroduction. `TestCaddySQLiteRefreshUncertaintyE2E`
-checks real attempted-COMMIT failure and browser/native recovery after reopen;
-local/root readiness and request-drain units remain separate. Use the
+Run the [SQLite companion’s](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md) TLS restart, renewal and replay tests
+when changing that adapter. Use the
 [managed refresh test map](../testing-and-ci/references/test-surfaces.md#selected-refresh-storage)
-for exact fixture scope and limits.
+for host lifecycle and storage admission coverage.
 
 When changing the state parser or runtime implementation, run focused
 unit/adaptation tests and

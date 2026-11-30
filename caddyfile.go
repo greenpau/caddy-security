@@ -49,7 +49,7 @@ func init() {
 //			token refresh store <driver> <name> { ... }
 //			secrets <module> <id> { ... }
 //			credentials <name> { ... }
-//			messaging <email|file|sqlite> provider <name> { ... }
+//			messaging <email|file|driver> provider <name> { ... }
 //			<local|ldap> identity store <name> { ... }
 //			identity store <driver> <name> { ... }
 //			identity provider <driver> <name> { ... }
@@ -109,6 +109,12 @@ func parseCaddyfile(d *caddyfile.Dispenser, previous any) (any, error) {
 		}
 		if d.Val() == "token" {
 			if err := parseCaddyfileRefreshStore(d, app); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if d.Val() == "documents" {
+			if err := parseCaddyfileDocumentsStore(d, app); err != nil {
 				return nil, err
 			}
 			continue

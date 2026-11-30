@@ -2,8 +2,8 @@
 	security {
 		authentication portal myportal {
 			disable documents api
-			documents api database ignored
-			documents api database another
+			documents api store vault
+			documents api store vault
 		}
 	}
 }

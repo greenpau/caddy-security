@@ -2,78 +2,33 @@
 
 ## Selection and configuration
 
-For `token refresh store consul NAME`, read
+Load an external refresh module and declare `token refresh store DRIVER NAME`
+in the global `security` block. Inside each participating portal, select
+`store NAME` in its `token refresh` block. The backend's limits and the
+portal's normalized `max sessions` and `max rotations` must agree. Configure
+[root state](../../configuration-state/SKILL.md) and define the portal’s
+identity, signing, public origin and mount.
+
+For driver declarations and compatibility requirements, use the
+[SQLite companion guide](https://github.com/greenpau/caddy-security-sqlite/blob/main/USER_GUIDE.md) or
 [Consul companions](../../configuration-state/references/consul-companions.md).
-The same core selection, equal-limit and root-state rules apply. Consul defaults
-are 1000 sessions and 128 rotations; set those limits explicitly in the selecting
-portal. The current core namespace remains private to one persistent root.
 
-
-Declare the backend in the global `security` block and select it inside each
-participating portal. Keep the database outside the managed root-state directory:
-
-```caddyfile
-security {
-    state {
-        directory /var/lib/authcrunch/runtime
-    }
-    token refresh store sqlite sessions {
-        path /var/lib/authcrunch/refresh.db
-        max sessions 10000
-        max rotations 1024
-        timeout 1s
-    }
-    authentication portal myportal {
-        enable identity store employeesdb
-        token refresh {
-            store sessions
-            realms employees
-            public origin https://auth.example.com
-            base path /auth
-            max sessions 10000
-            max rotations 1024
-        }
-    }
-}
-```
-
-This is a global-block fragment; supply the named local identity declaration,
-ordinary crypto configuration and matching portal route in the full Caddyfile.
-The SQLite parent directory must already exist with private permissions; newly
-created database files use mode `0600`. Do not place it inside root-state or OAuth
-registration directories or reuse another backend's database, journal, key or
-local user file. Existing physical aliases and SQLite sidecars participate in
-admission checks before live backend constructors. A later filesystem change
-can still invalidate storage; keep serving paths stable.
-
-The global header is exactly `token refresh store sqlite NAME`. Its flat body
-accepts `path`, `max sessions`, `max rotations` and `timeout` once each. `path`
-is a required absolute file path. Defaults are 10000 families, 1024 rotations
-and a 1-second operation timeout. Each limit is within 1–100000; timeout accepts
-Go durations within 1ms–30s. The backend parser rejects explicit zero limits;
-omission supplies defaults. Portal integer zero retains its existing default
-semantics, and the resulting values must equal the backend limits. Capacity and
-spent-digest uniqueness apply to the whole database, not separately per portal,
-realm or namespace. Changing timeout does not change persisted capacity limits.
-
-The module is `security.refresh_stores.sqlite`; native app JSON uses
-`refresh_stores` entries with `driver`, `name`, `path`, `max_sessions`,
-`max_rotations` and `timeout`. Native portal JSON selects it with
-`refresh_tokens.store`. Backend fields stay literal, apart from Caddy's lexical
-`{$ENV}` expansion. Portal selections support existing runtime environment and
-secret replacement once; an originally nonempty selection may not become empty.
-An empty or omitted native selector preserves the existing memory default.
-Unknown, duplicate or disabled selections fail before opening a backend.
+The native app field is `refresh_stores` with an inline `driver`. Native
+portal JSON selects it with `refresh_tokens.store`. Module body fields
+remain literal after Caddyfile lexical expansion. The portal selector
+undergoes environment or secret replacement once. An empty or omitted
+native selector preserves memory storage. Explicit unknown or disabled
+selections fail before opening storage.
 
 ## State, generations and ownership
 
 Selected storage requires root [state](../../configuration-state/SKILL.md).
-Retain the root state, stable signing keys and file-backed identities as well as
-the refresh database across a complete stop/start. The database alone does not
+Retain the root state, stable signing keys and durable identities as well as
+the selected backend across a complete stop/start. The database alone does not
 retain identity policy, implicit in-memory provider identities, pending login
 checkpoints, OIDC grants or direct OAuth application sessions. The exclusive
 root-state deployment boundary still rejects overlapping persistent reload;
-local SQLite storage is not an HA or distributed ownership mechanism.
+backend storage does not extend root-state ownership across processes.
 
 The app prepares an immutable factory and scalar core descriptor without I/O.
 Provisioning validates references, limits and physical file ownership; deferred
@@ -94,20 +49,14 @@ Restoring an earlier configuration does not revive retired credentials.
 The root borrows the exact backend and activated views. The app collects optional
 closers even from partially failed constructors, sanitizes plugin boundary
 errors and closes in reverse order after admitted requests drain and the root
-closes. Modules and prepared factories do not own opened handles. SQLite refresh
-families are not duplicated into legacy portal-refresh snapshots.
+closes. Modules and prepared factories do not own opened handles. Selected external
+families are absent from legacy portal-refresh snapshots.
 
 ## Migration and recovery
 
-Opening a recognized older database verifies its complete schema, configured
-limits, canonical records and replay history before a transactional migration.
-Existing local and provider evidence remains in the legacy empty namespace;
-activation never adopts those records as managed credentials. Migration keeps
-spent hashes and uses new table names so an already-open older SQL client cannot
-mutate the migrated families. Unknown or modified schemas, inconsistent history,
-incompatible limits and invalid records fail without publishing a store.
-Perform backups and schema recovery while the application is stopped; do not
-copy or open/close raw database file descriptors alongside serving SQLite handles.
+The backend owns schema migration and backups. For SQLite, follow the
+[companion guide](https://github.com/greenpau/caddy-security-sqlite/blob/main/USER_GUIDE.md) and stop active users of the database before
+operating on the underlying files.
 
 Transaction lock acquisition can wait within the configured timeout. Cancellation
 before an attempted commit preserves a healthy handle. A failed attempted commit
@@ -126,20 +75,8 @@ owns request transport and response details.
 
 ## Validation surfaces
 
-Pure module/parser tests cover defaults, duplicate grammar, literal fields,
-no-I/O preparation, descriptor normalization and native/deferred one-pass
-selection. Standalone `plugins/session-and-refresh-storage-sqlite/consumer_test.go`
-and `caddyfile_test.go` qualify frozen factories, managed activation, real
-rotation/replay and independent handles. Root tests retain global selection,
-native aliases and failures. App tests cover malformed bindings, input snapshots, partial handles,
-root rejection, deferred Start, lease draining and exact cleanup order. Storage
-admission tests exercise all known file categories, hardlinks, symlinks, sidecars,
-managed directories and candidate/active ownership without requiring a ticket or
-Documents declaration.
-
-Acceptance must exercise the selected store through actual Caddy TLS routes:
-local and provider login, browser/native rotation, exact JWT/protected-resource
-checks, replay and logout across processes/restarts, namespace isolation,
-configuration generation retirement at capacity, current identity/MFA policy,
-real attempted-COMMIT failure, unavailable storage and fresh-login recovery.
-Library tests and adaptation alone do not establish those host guarantees.
+`TestAppRefreshStore*`, `TestRefreshStoreStorage*` and `TestResolveRuntimeAppConfig`
+exercise immutable selection, partial handles, deferred start, filesystem
+aliases and drain-before-close. Use the
+[SQLite companion developer guide](https://github.com/greenpau/caddy-security-sqlite/blob/main/DEVELOPER.md) for its independent backend and
+TLS login, restart, rotation and replay tests.

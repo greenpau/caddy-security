@@ -25,7 +25,7 @@ import (
 //
 // The registered security.credential_authenticators.<driver> owns its block.
 // Policies select the name with their existing API-key auth realm declaration.
-// The SQLite grammar and lifecycle are documented at its UnmarshalCaddyfile.
+// Each configured module owns its backend grammar.
 func parseCaddyfileCredentialAuthenticator(d *caddyfile.Dispenser, app *App) error {
 	args := d.RemainingArgs()
 	if len(args) != 3 || args[0] != "authenticator" {
