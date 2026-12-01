@@ -28,6 +28,10 @@ Run from the caddy-security root:
 go list -m -json github.com/caddyserver/caddy/v2 github.com/greenpau/go-authcrunch
 ```
 
+Keep the Makefile’s `CADDY_VERSION` used by xcaddy aligned with the published
+Caddy version selected in `go.mod`. After a build, check the embedded Caddy
+and go-authcrunch versions with `go version -m bin/authcrunch`.
+
 Read `Version`, `Dir`, and any `Replace` entry, alongside `go.mod` and `go.work`
 when present. Source references to `pkg/...` below are relative to the selected
 go-authcrunch module. Read the sibling `../go-authcrunch` and its module skills

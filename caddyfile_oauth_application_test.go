@@ -268,7 +268,7 @@ func TestCaddyfileOAuthApplicationBlockBoundaries(t *testing.T) {
 }
 
 func TestCaddyfileOAuthApplicationEnclosingBlock(t *testing.T) {
-	// Quoted braces are literal arguments in Caddy v2.11.7. Omit an owned
+	// Quoted braces are literal arguments in Caddy. Omit an owned
 	// closing brace so the test reaches a real incomplete declaration, rather
 	// than depending on the outer Caddy global block's EOF handling.
 	for _, field := range []string{"client_id", "client_name"} {
