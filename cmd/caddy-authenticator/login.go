@@ -142,7 +142,10 @@ func authenticateProfile(cmd *cobra.Command, s *state, o *options, p profile) er
 func profileHTTPClient(cmd *cobra.Command, s *state, p profile, cfg *authclient.Config) (*http.Client, func(), error) {
 	// Cleartext credentials are allowed only over literal loopback addresses
 	// or localhost for local development. DNS aliases do not establish locality.
-	u, _ := url.Parse(cfg.BaseURL)
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid base_url %q: %w", cfg.BaseURL, err)
+	}
 	ip := net.ParseIP(u.Hostname())
 	if u.Scheme != "https" && u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return nil, nil, errors.New("HTTPS is required except for localhost or loopback IP addresses")
